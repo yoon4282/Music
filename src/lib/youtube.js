@@ -81,7 +81,8 @@ export async function searchYouTube(query) {
   const key = import.meta.env?.VITE_YOUTUBE_API_KEY;
   if (!key) throw new Error('검색 API 키가 설정되지 않았습니다.');
   const params = new URLSearchParams({
-    part: 'snippet', type: 'video', videoEmbeddable: 'true', maxResults: '8', q: query, key,
+    // search는 maxResults와 관계없이 100유닛 → 넉넉히 받아서 걸러낸 뒤 8개만 보여줌
+    part: 'snippet', type: 'video', videoEmbeddable: 'true', maxResults: '15', q: query, key,
   });
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 8000);
@@ -107,7 +108,7 @@ export async function searchYouTube(query) {
     el.innerHTML = s;
     return el.value;
   };
-  return (data.items || [])
+  const results = (data.items || [])
     .filter((it) => it.id?.videoId)
     .map((it) => ({
       videoId: it.id.videoId,
@@ -115,6 +116,45 @@ export async function searchYouTube(query) {
       author: decode(it.snippet.channelTitle),
       thumbnail: thumbnailUrl(it.id.videoId),
     }));
+
+  // 실제로 임베드 재생 가능한 영상만 남김 (videos.list = 1유닛, 실패하면 거르지 않고 그대로)
+  const playable = await fetchPlayableIds(results.map((r) => r.videoId), key);
+  return (playable ? results.filter((r) => playable.has(r.videoId)) : results).slice(0, 8);
+}
+
+const VIEWER_REGION = 'KR';
+
+/** videos.list 응답 한 건이 이 사이트에서 재생 가능한지 */
+export function isPlayableVideo(v, region = VIEWER_REGION) {
+  const st = v?.status;
+  if (!st) return false;
+  if (st.embeddable === false) return false; // 퍼가기 금지 (오류 101/150의 주원인)
+  if (st.privacyStatus === 'private') return false; // 비공개 (오류 100)
+  if (st.uploadStatus && st.uploadStatus !== 'processed') return false; // 처리 중·삭제·거부
+  const rr = v.contentDetails?.regionRestriction;
+  if (rr?.blocked?.includes(region)) return false; // 이 국가에서 차단
+  if (rr?.allowed && !rr.allowed.includes(region)) return false; // 허용 국가 목록에 없음
+  return true;
+}
+
+/** 재생 가능한 videoId 집합. 조회에 실패하면 null (→ 거르지 않음) */
+async function fetchPlayableIds(ids, key) {
+  if (!ids.length) return new Set();
+  const params = new URLSearchParams({
+    part: 'status,contentDetails',
+    fields: 'items(id,status(embeddable,privacyStatus,uploadStatus),contentDetails(regionRestriction))',
+    id: ids.join(','),
+    key,
+  });
+  try {
+    const res = await fetch(`https://www.googleapis.com/youtube/v3/videos?${params}`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    // 응답에 없는 ID = 삭제되었거나 볼 수 없는 영상 → 제외
+    return new Set((data.items || []).filter((v) => isPlayableVideo(v)).map((v) => v.id));
+  } catch {
+    return null;
+  }
 }
 
 export const youtubeSearchPageUrl = (q) =>

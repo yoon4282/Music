@@ -1,11 +1,12 @@
 /**
  * YouTube Data API 검색 사용량 (이 방에서 한 검색만 집계)
- * - 기본 할당량: 하루 10,000 유닛, 검색 1회 = 100 유닛 → 하루 약 100회
+ * - 기본 할당량: 하루 10,000 유닛, 검색 1회 = search 100 + 재생 가능 확인(videos) 1 = 101 유닛 → 하루 99회
  * - 매일 미국 태평양 시간 자정에 초기화 (한국 시간 오후 4시 또는 5시)
  * Google은 남은 할당량을 웹페이지에서 조회할 방법을 제공하지 않아서 직접 셉니다.
  */
 export const DAILY_UNITS = 10000;
-export const SEARCH_COST = 100;
+export const SEARCH_COST = 101;
+export const DAILY_SEARCHES = Math.floor(DAILY_UNITS / SEARCH_COST); // 99
 const KEY = 'jukebox:search-usage';
 
 /** 할당량 기준 날짜 (태평양 시간) */

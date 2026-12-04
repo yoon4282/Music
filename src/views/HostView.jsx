@@ -55,6 +55,10 @@ export default function HostView() {
 
   useEffect(() => saveState(state), [state]);
 
+  // 재생 오류 처리 상태: 이미 처리 중인 곡 id와 예약된 타이머 (같은 곡 중복 처리·무한 루프 방지)
+  const playErrorRef = useRef({ itemId: null, timer: null });
+  useEffect(() => () => clearTimeout(playErrorRef.current.timer), []);
+
   // 곡이 바뀌면 투표 초기화
   useEffect(() => {
     setVotes({ itemId: state.current?.id ?? null, voters: [] });
@@ -232,6 +236,34 @@ export default function HostView() {
     [roomState],
   );
 
+  /**
+   * 재생할 수 없는 영상(onError 2·5·100·101·150)
+   * - 호스트·게스트 모두에게 알림 → 1.5초 뒤 다음 곡 (대기열이 비면 대기 상태)
+   * - 무한 루프 방지: ① 다른 곡의 늦게 도착한 에러는 무시 ② 같은 곡은 한 번만 처리
+   *   ③ 1.5초 사이에 곡이 바뀌었으면(수동 스킵 등) 넘기지 않음. 넘길 때마다 대기열이 한 곡씩 줄어드니 반드시 끝남
+   */
+  const handlePlayerError = useCallback(
+    (code, failedItem) => {
+      const cur = stateRef.current.current;
+      if (!cur || (failedItem && failedItem.id !== cur.id)) return; // ①
+      if (playErrorRef.current.itemId === cur.id) return; // ②
+      clearTimeout(playErrorRef.current.timer);
+      const hasNext = stateRef.current.queue.length > 0;
+      const message = hasNext
+        ? `재생할 수 없는 영상이라 다음 곡으로 넘어가요: “${cur.title}”`
+        : `재생할 수 없는 영상이라 넘어가요: “${cur.title}” (대기열이 비어 대기 상태로 전환)`;
+      console.warn(`YouTube 재생 오류 ${code} (${PLAYER_ERRORS[code] || '알 수 없음'}):`, cur.videoId);
+      push(message, 'error');
+      roomApiRef.current.broadcast({ type: 'toast', message, kind: 'error' });
+      dispatch({ type: 'SET_PLAYING', value: false });
+      const timer = setTimeout(() => {
+        if (stateRef.current.current?.id === cur.id) dispatch({ type: 'NEXT' }); // ③
+      }, 1500);
+      playErrorRef.current = { itemId: cur.id, timer };
+    },
+    [push],
+  );
+
   const { peerId, status, error, guests, sendToGuest, broadcast } = useHostRoom({
     enabled: true,
     state: roomState,
@@ -268,10 +300,7 @@ export default function HostView() {
               item={state.current}
               onEnded={() => dispatch({ type: 'NEXT' })}
               onPlayingChange={(v) => dispatch({ type: 'SET_PLAYING', value: v })}
-              onError={(code) => {
-                push(`재생할 수 없어 건너뜁니다 (${PLAYER_ERRORS[code] || code})`, 'error');
-                dispatch({ type: 'NEXT' });
-              }}
+              onError={handlePlayerError}
             />
           )}
           {!state.current && (

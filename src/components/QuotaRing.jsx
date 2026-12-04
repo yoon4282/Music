@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { DAILY_UNITS, SEARCH_COST, nextResetLabel, usagePercent } from '../lib/quota.js';
+import { DAILY_SEARCHES, SEARCH_COST, nextResetLabel, usagePercent } from '../lib/quota.js';
 
 const SIZE = 30;
 const STROKE = 3.5;
@@ -18,8 +18,8 @@ export default function QuotaRing({ usage }) {
   const ref = useRef(null);
   const pct = usagePercent(usage);
   const { ring, text } = tone(pct);
-  const used = usage?.exhausted ? DAILY_UNITS / SEARCH_COST : Math.round((usage?.units || 0) / SEARCH_COST);
-  const total = DAILY_UNITS / SEARCH_COST;
+  const total = DAILY_SEARCHES;
+  const used = usage?.exhausted ? total : Math.min(total, Math.round((usage?.units || 0) / SEARCH_COST));
 
   useEffect(() => {
     if (!open) return undefined;

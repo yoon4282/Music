@@ -30,6 +30,7 @@ const YouTubePlayer = forwardRef(function YouTubePlayer({ item, startAt = 0, onE
   const playerRef = useRef(null);
   const [ready, setReady] = useState(false);
   const cb = useRef({});
+  const loadedItemRef = useRef(null); // 지금 플레이어에 올라간 곡 (에러가 어느 곡 것인지 판단용)
   cb.current = { onEnded, onPlayingChange, onError };
 
   useImperativeHandle(ref, () => ({
@@ -65,7 +66,7 @@ const YouTubePlayer = forwardRef(function YouTubePlayer({ item, startAt = 0, onE
             else if (e.data === 2) cb.current.onPlayingChange?.(false);
           },
           // 2: 잘못된 ID, 5: HTML5 오류, 100: 삭제/비공개, 101·150: 퍼가기 금지
-          onError: (e) => cb.current.onError?.(e.data),
+          onError: (e) => cb.current.onError?.(e.data, loadedItemRef.current),
         },
       });
     });
@@ -81,6 +82,7 @@ const YouTubePlayer = forwardRef(function YouTubePlayer({ item, startAt = 0, onE
   useEffect(() => {
     if (!ready) return;
     const p = playerRef.current;
+    loadedItemRef.current = item || null;
     if (videoId) {
       p.loadVideoById({ videoId, startSeconds: startAtRef.current || 0 });
       startAtRef.current = 0; // 이어보기는 첫 곡에만 적용
