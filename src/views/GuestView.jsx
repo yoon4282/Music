@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ListMusic, Loader2, Music, Users, Wifi, WifiOff } from 'lucide-react';
+import { ListMusic, Loader2, Music, SkipForward, Users, Vote, Wifi, WifiOff } from 'lucide-react';
 import AddSongForm from '../components/AddSongForm.jsx';
 import ShareButton from '../components/ShareButton.jsx';
 import QuotaRing from '../components/QuotaRing.jsx';
@@ -109,8 +109,29 @@ export default function GuestView({ hostId }) {
           isPlaying={room?.isPlaying}
           nextCount={room?.queue.length ?? 0}
           onToggle={() => send({ type: 'toggle' })}
-          onSkip={() => send({ type: 'skip' })}
+          onSkip={room?.skip?.canSkip ? () => send({ type: 'skip' }) : undefined}
         />
+        {room?.current && room.skip?.canSkip && (
+          <p className="mt-3 flex items-center gap-1.5 text-xs text-violet-300">
+            <SkipForward className="h-3.5 w-3.5" /> 내가 신청한 곡이라 바로 스킵할 수 있어요
+          </p>
+        )}
+        {room?.current && room.skip && !room.skip.canSkip && (
+          <button
+            type="button"
+            onClick={() => send({ type: 'skip' })}
+            aria-pressed={room.skip.voted}
+            className={`mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold transition active:scale-[0.98] ${
+              room.skip.voted
+                ? 'bg-amber-400/15 text-amber-200 ring-1 ring-amber-400/50 hover:bg-amber-400/20'
+                : 'bg-zinc-800 text-zinc-100 hover:bg-zinc-700'
+            }`}
+          >
+            <Vote className="h-4 w-4" />
+            스킵 투표 ({room.skip.votes}/{room.skip.needed})
+            {room.skip.voted && <span className="text-xs font-normal text-amber-200/80">· 투표함 (다시 누르면 취소)</span>}
+          </button>
+        )}
       </section>
 
       <section className="flex flex-col gap-3">
@@ -127,6 +148,7 @@ export default function GuestView({ hostId }) {
             items={room.queue}
             onReorder={(activeId, overId) => send({ type: 'reorder', activeId, overId })}
             onRemove={(id) => send({ type: 'remove', id })}
+            canRemove={(item) => Boolean(item.mine)}
           />
         ) : (
           <div className="flex justify-center py-10">

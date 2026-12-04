@@ -3,6 +3,7 @@ import Peer from 'peerjs';
 import { PEER_OPTIONS } from '../lib/peer.js';
 import { reorderLocal } from '../lib/queue.js';
 import { createRelayConn, onRelay, sendRelay } from '../lib/relay.js';
+import { getGuestId } from '../lib/identity.js';
 
 const P2P_TIMEOUT = 8000; // 이 시간 안에 P2P가 안 열리면 중계 모드로 전환
 const PING_INTERVAL = 10000;
@@ -79,10 +80,10 @@ export function useGuestRoom({ hostId, nickname, onToast }) {
       setMode('relay');
       setStatus('connecting');
       lastHostMessage = Date.now();
-      sendRelay(peer, hostId, { type: 'hello', nickname: nicknameRef.current });
+      sendRelay(peer, hostId, { type: 'hello', nickname: nicknameRef.current, guestId: getGuestId() });
       pingTimer = setInterval(() => {
         if (peer.disconnected && !peer.destroyed) peer.reconnect();
-        sendRelay(peer, hostId, { type: 'ping', nickname: nicknameRef.current });
+        sendRelay(peer, hostId, { type: 'ping', nickname: nicknameRef.current, guestId: getGuestId() });
         if (Date.now() - lastHostMessage > HOST_SILENCE_LIMIT) {
           setStatus((st) => (st === 'not-found' ? st : 'reconnecting'));
           // 호스트가 아직 존재하는지 확인 (없으면 peer-unavailable 에러로 알 수 있음)
@@ -103,7 +104,7 @@ export function useGuestRoom({ hostId, nickname, onToast }) {
       hostMissing = false;
       const conn = peer.connect(hostId, {
         reliable: true,
-        metadata: { nickname: nicknameRef.current },
+        metadata: { nickname: nicknameRef.current, guestId: getGuestId() },
       });
       connRef.current = conn;
 
@@ -117,7 +118,7 @@ export function useGuestRoom({ hostId, nickname, onToast }) {
         everOpened = true;
         attempts = 0;
         setStatus('connected');
-        conn.send({ type: 'hello', nickname: nicknameRef.current });
+        conn.send({ type: 'hello', nickname: nicknameRef.current, guestId: getGuestId() });
       });
       conn.on('data', handleHostMessage);
       const onLost = () => {
@@ -172,7 +173,7 @@ export function useGuestRoom({ hostId, nickname, onToast }) {
   // 닉네임 변경 시 호스트에 알림
   useEffect(() => {
     const conn = connRef.current;
-    if (conn?.open) conn.send({ type: 'hello', nickname });
+    if (conn?.open) conn.send({ type: 'hello', nickname, guestId: getGuestId() });
   }, [nickname]);
 
   const send = useCallback((action) => {
@@ -186,7 +187,8 @@ export function useGuestRoom({ hostId, nickname, onToast }) {
       setRoom((r) => (r ? { ...r, queue: reorderLocal(r.queue, action.activeId, action.overId) } : r));
     }
     if (action.type === 'remove') {
-      setRoom((r) => (r ? { ...r, queue: r.queue.filter((it) => it.id !== action.id) } : r));
+      // 내 곡만 화면에서 먼저 지움 (권한 판단은 호스트가 함)
+      setRoom((r) => (r ? { ...r, queue: r.queue.filter((it) => it.id !== action.id || !it.mine) } : r));
     }
     conn.send({ type: 'action', action });
     return true;

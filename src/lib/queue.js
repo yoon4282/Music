@@ -9,7 +9,9 @@ export function loadState() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
     if (saved && Array.isArray(saved.queue)) {
-      return { current: saved.current ?? null, queue: saved.queue, isPlaying: false };
+      // 예전 버전에서 저장된 곡에는 신청자 ID가 없음 → null (호스트만 삭제 가능)
+      const withRequester = (it) => it && { ...it, requesterId: it.requesterId ?? null };
+      return { current: withRequester(saved.current) ?? null, queue: saved.queue.map(withRequester), isPlaying: false };
     }
   } catch { /* ignore */ }
   return emptyState;
@@ -54,4 +56,10 @@ export function reorderLocal(queue, activeId, overId) {
   const from = queue.findIndex((it) => it.id === activeId);
   const to = queue.findIndex((it) => it.id === overId);
   return from < 0 || to < 0 ? queue : arrayMove(queue, from, to);
+}
+
+/** 재생 중인 곡 또는 대기열에서 id로 찾기 */
+export function findItem(state, id) {
+  if (state.current?.id === id) return state.current;
+  return state.queue.find((it) => it.id === id) || null;
 }

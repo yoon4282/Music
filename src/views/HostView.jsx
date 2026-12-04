@@ -9,7 +9,9 @@ import StartOverlay from '../components/StartOverlay.jsx';
 import Toasts from '../components/Toasts.jsx';
 import { useHostRoom } from '../hooks/useHostRoom.js';
 import { useToasts } from '../hooks/useToasts.js';
-import { loadState, queueReducer, saveState } from '../lib/queue.js';
+import { findItem, loadState, queueReducer, saveState } from '../lib/queue.js';
+import { HOST_REQUESTER } from '../lib/identity.js';
+import { canRemove, canSkipDirectly, effectiveVoters, neededVotes, toggleVote } from '../lib/permissions.js';
 import { SEARCH_ENABLED, fetchVideoMeta, thumbnailUrl } from '../lib/youtube.js';
 import { randomId } from '../lib/id.js';
 import { SEARCH_COST, currentUsage, loadUsage, saveUsage } from '../lib/quota.js';
@@ -40,36 +42,127 @@ export default function HostView() {
   const { toasts, push } = useToasts();
   const restoredCount = useMemo(() => (state.current ? 1 : 0) + state.queue.length, []); // eslint-disable-line
 
+  // 스킵 투표: 현재 곡 id + 투표한 게스트 ID 목록 (곡이 바뀌면 자동으로 무효)
+  const [votes, setVotes] = useState({ itemId: null, voters: [] });
+
+  // 콜백 안에서 항상 최신 값을 보기 위한 ref
+  const stateRef = useRef(state);
+  const votesRef = useRef(votes);
+  const connectedRef = useRef(new Set()); // 지금 접속한 게스트 ID
+  const roomApiRef = useRef({ sendToGuest: () => {}, broadcast: () => {} });
+  stateRef.current = state;
+  votesRef.current = votes;
+
   useEffect(() => saveState(state), [state]);
 
-  /** 호스트/게스트 공통 액션 처리 (호스트가 유일한 진실의 원천) */
+  // 곡이 바뀌면 투표 초기화
+  useEffect(() => {
+    setVotes({ itemId: state.current?.id ?? null, voters: [] });
+  }, [state.current?.id]);
+
+  /** 투표 결과 확인 → 과반수면 다음 곡 */
+  const checkVotes = useCallback(
+    (nextVotes) => {
+      const cur = stateRef.current.current;
+      if (!cur) return false;
+      const valid = effectiveVoters(nextVotes, cur.id, connectedRef.current);
+      if (valid.length > 0 && valid.length >= neededVotes(connectedRef.current.size)) {
+        dispatch({ type: 'NEXT' });
+        push('🗳️ 스킵 투표 통과! 다음 곡으로 넘어가요');
+        roomApiRef.current.broadcast({ type: 'toast', message: '🗳️ 스킵 투표 통과! 다음 곡으로 넘어가요' });
+        return true;
+      }
+      return false;
+    },
+    [push],
+  );
+
+  /**
+   * 호스트/게스트 공통 액션 처리 (호스트가 유일한 진실의 원천)
+   * ctx = { nickname, guestId, isHost, reply, resync }
+   * 게스트 메시지는 조작될 수 있으므로 권한은 반드시 여기서 확인
+   */
   const handleAction = useCallback(
-    async (action, { nickname, reply }) => {
+    async (action, ctx) => {
+      const { nickname, guestId, isHost, reply } = ctx;
+      const actor = { isHost: Boolean(isHost), guestId: guestId || null };
       switch (action.type) {
         case 'add': {
           const videoId = String(action.videoId || '');
           if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return;
           const meta = action.title
-            ? { title: action.title, author: action.author || '', thumbnail: thumbnailUrl(videoId) }
+            ? {
+                title: String(action.title).slice(0, 200),
+                author: String(action.author || '').slice(0, 100),
+                thumbnail: thumbnailUrl(videoId),
+              }
             : await fetchVideoMeta(videoId);
           dispatch({
             type: 'ADD',
-            item: { id: randomId(12), videoId, ...meta, requestedBy: nickname, addedAt: Date.now() },
+            item: {
+              id: randomId(12),
+              videoId,
+              ...meta,
+              requestedBy: nickname,
+              requesterId: actor.isHost ? HOST_REQUESTER : actor.guestId,
+              addedAt: Date.now(),
+            },
           });
           reply({ type: 'toast', message: `🎵 “${meta.title}” 예약 완료` });
-          if (nickname !== '호스트') push(`${nickname} 님이 “${meta.title}” 추가`);
+          if (!actor.isHost) push(`${nickname} 님이 “${meta.title}” 추가`);
           break;
         }
-        case 'remove':
-          dispatch({ type: 'REMOVE', id: action.id });
+        case 'remove': {
+          const item = findItem(stateRef.current, action.id);
+          if (!item) {
+            ctx.resync?.();
+            return;
+          }
+          if (!canRemove(item, actor)) {
+            // 권한 없음 → 거부하고, 게스트 화면을 원래대로 되돌림
+            reply({ type: 'toast', message: '본인이 신청한 곡만 삭제할 수 있어요.', kind: 'error' });
+            ctx.resync?.();
+            return;
+          }
+          dispatch({ type: 'REMOVE', id: item.id });
+          // 남의 곡을 지웠으면(= 호스트가 삭제) 신청자에게 알림
+          if (item.requesterId && item.requesterId !== HOST_REQUESTER && item.requesterId !== actor.guestId) {
+            roomApiRef.current.sendToGuest(item.requesterId, {
+              type: 'toast',
+              message: `호스트가 곡을 삭제했어요: “${item.title}”`,
+              kind: 'error',
+            });
+          }
           break;
+        }
         case 'reorder':
           dispatch({ type: 'REORDER', activeId: action.activeId, overId: action.overId });
           break;
-        case 'skip':
-          dispatch({ type: 'NEXT' });
-          if (nickname !== '호스트') push(`${nickname} 님이 스킵했어요`);
+        case 'skip': {
+          const cur = stateRef.current.current;
+          if (!cur) return;
+          if (canSkipDirectly(cur, actor)) {
+            dispatch({ type: 'NEXT' });
+            if (!actor.isHost) push(`${nickname} 님이 자기 곡을 스킵했어요`);
+            return;
+          }
+          if (!actor.guestId) {
+            reply({ type: 'toast', message: '스킵 투표를 하려면 페이지를 새로고침해 주세요.', kind: 'error' });
+            return;
+          }
+          // 그 외 게스트 → 스킵 투표 (다시 누르면 취소)
+          const { votes: nextVotes, voted } = toggleVote(votesRef.current, cur.id, actor.guestId);
+          votesRef.current = nextVotes;
+          setVotes(nextVotes);
+          if (checkVotes(nextVotes)) return;
+          const count = effectiveVoters(nextVotes, cur.id, connectedRef.current).length;
+          const need = neededVotes(connectedRef.current.size);
+          reply({
+            type: 'toast',
+            message: voted ? `스킵에 투표했어요 (${count}/${need})` : `스킵 투표를 취소했어요 (${count}/${need})`,
+          });
           break;
+        }
         case 'toggle':
           playerRef.current?.toggle();
           break;
@@ -87,11 +180,17 @@ export default function HostView() {
         default:
       }
     },
-    [push],
+    [push, checkVotes],
   );
 
   const local = useCallback(
-    (action) => handleAction(action, { nickname: '호스트', reply: (m) => push(m.message, m.kind) }),
+    (action) =>
+      handleAction(action, {
+        nickname: '호스트',
+        guestId: null,
+        isHost: true,
+        reply: (m) => push(m.message, m.kind),
+      }),
     [handleAction, push],
   );
 
@@ -102,11 +201,55 @@ export default function HostView() {
   }, []);
 
   const roomState = useMemo(
-    () => ({ ...state, searchUsage: SEARCH_ENABLED ? usage : null }),
+    () => ({ ...state, searchUsage: SEARCH_ENABLED ? usage : null, votes }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state, usage.day, usage.units, usage.exhausted],
+    [state, usage.day, usage.units, usage.exhausted, votes],
   );
-  const { peerId, status, error, guests } = useHostRoom({ enabled: true, state: roomState, onAction: handleAction });
+
+  /** 게스트 한 명에게 보낼 상태: 신청자 ID는 빼고 본인 곡 여부(mine)·스킵 정보만 */
+  const getStateFor = useCallback(
+    (guestId) => {
+      const view = (it) => {
+        if (!it) return null;
+        const { requesterId, ...rest } = it;
+        return { ...rest, mine: Boolean(guestId) && requesterId === guestId };
+      };
+      const cur = roomState.current;
+      const valid = effectiveVoters(roomState.votes, cur?.id, connectedRef.current);
+      return {
+        current: view(cur),
+        queue: roomState.queue.map(view),
+        isPlaying: roomState.isPlaying,
+        searchUsage: roomState.searchUsage,
+        skip: {
+          votes: valid.length,
+          needed: neededVotes(connectedRef.current.size),
+          voted: Boolean(guestId) && valid.includes(guestId),
+          canSkip: canSkipDirectly(cur, { isHost: false, guestId }),
+        },
+      };
+    },
+    [roomState],
+  );
+
+  const { peerId, status, error, guests, sendToGuest, broadcast } = useHostRoom({
+    enabled: true,
+    state: roomState,
+    getStateFor,
+    onAction: handleAction,
+  });
+  roomApiRef.current = { sendToGuest, broadcast };
+  connectedRef.current = new Set(guests.map((g) => g.guestId).filter(Boolean));
+
+  // 접속자가 나가서 과반수 기준이 낮아지면 투표 재확인
+  useEffect(() => {
+    checkVotes(votesRef.current);
+  }, [guests, checkVotes]);
+
+  const hostVoteInfo = (() => {
+    const valid = effectiveVoters(votes, state.current?.id, connectedRef.current).length;
+    return valid > 0 ? `🗳️ 스킵 투표 ${valid}/${neededVotes(connectedRef.current.size)}` : null;
+  })();
 
   const joinUrl = peerId ? `${window.location.origin}${window.location.pathname}?hostId=${peerId}` : '';
 
@@ -147,6 +290,7 @@ export default function HostView() {
             onToggle={() => playerRef.current?.toggle()}
             onSkip={() => local({ type: 'skip' })}
           />
+          {hostVoteInfo && <p className="mt-2 text-xs font-medium text-amber-300">{hostVoteInfo}</p>}
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
             {!loginOpened ? (
               <button

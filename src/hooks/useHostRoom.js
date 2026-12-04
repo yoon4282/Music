@@ -3,6 +3,7 @@ import Peer from 'peerjs';
 import { PEER_OPTIONS } from '../lib/peer.js';
 import { randomId } from '../lib/id.js';
 import { createRelayConn, onRelay } from '../lib/relay.js';
+import { isValidGuestId } from '../lib/identity.js';
 
 const PEER_ID_KEY = 'jukebox:host-peer-id';
 const RELAY_TIMEOUT = 35000; // 중계 게스트가 이 시간 동안 ping이 없으면 퇴장 처리
@@ -12,27 +13,43 @@ const RELAY_TIMEOUT = 35000; // 중계 게스트가 이 시간 동안 ping이 �
  * - 고유 Peer ID로 시그널링 서버에 등록 (같은 기기에서는 탭을 새로 열어도 같은 방 코드 → 예전 링크도 유효)
  * - 게스트 연결(P2P 데이터 채널 또는 중계 모드)을 관리하고, 상태 변경 시 모두에게 브로드캐스트
  * - 게스트가 보낸 action은 onAction(action, ctx)로 전달
+ *   ctx = { nickname, guestId, isHost: false, reply(msg), resync() }
+ * - 게스트마다 getStateFor(guestId)로 만든 "그 게스트용" 상태를 보냄
+ *   (신청자 ID는 보내지 않고 본인 곡 여부만 표시 → 다른 사람 ID를 알아내 사칭할 수 없음)
+ * - state는 변경 감지용(바뀌면 모두에게 다시 보냄)
  */
-export function useHostRoom({ enabled, state, onAction }) {
+export function useHostRoom({ enabled, state, getStateFor, onAction }) {
   const [peerId, setPeerId] = useState(null);
   const [status, setStatus] = useState('idle'); // idle | connecting | ready | error
   const [error, setError] = useState(null);
-  const [guests, setGuests] = useState([]); // [{ id, nickname, relay }]
+  const [guests, setGuests] = useState([]); // [{ id, nickname, relay, guestId }]
 
-  const connsRef = useRef(new Map()); // guestPeerId -> { conn, nickname }
-  const stateRef = useRef(state);
+  const connsRef = useRef(new Map()); // 연결(Peer ID) -> { conn, nickname, guestId }
+  const getStateForRef = useRef(getStateFor);
   const onActionRef = useRef(onAction);
-  stateRef.current = state;
+  getStateForRef.current = getStateFor;
   onActionRef.current = onAction;
 
   const syncGuests = useCallback(() => {
-    setGuests([...connsRef.current.entries()].map(([id, g]) => ({ id, nickname: g.nickname, relay: !!g.conn.relay })));
+    setGuests(
+      [...connsRef.current.entries()].map(([id, g]) => ({
+        id,
+        nickname: g.nickname,
+        relay: !!g.conn.relay,
+        guestId: g.guestId || null,
+      })),
+    );
   }, []);
 
-  const snapshot = useCallback(
-    () => ({ ...stateRef.current, guestCount: connsRef.current.size }),
-    [],
-  );
+  /** 접속 인원 = 고유 게스트 수 (같은 브라우저의 탭 여러 개는 1명) */
+  const uniqueGuestCount = () =>
+    new Set([...connsRef.current.entries()].map(([id, g]) => g.guestId || id)).size;
+
+  const sendStateTo = useCallback((entry) => {
+    if (!entry.conn.open) return;
+    const view = getStateForRef.current?.(entry.guestId || null) ?? {};
+    entry.conn.send({ type: 'state', state: { ...view, guestCount: uniqueGuestCount() } });
+  }, []);
 
   useEffect(() => {
     if (!enabled) return undefined;
@@ -42,10 +59,15 @@ export function useHostRoom({ enabled, state, onAction }) {
     let offRelay = () => {};
     setStatus('connecting');
 
-    const addGuest = (conn, nickname) => {
-      connsRef.current.set(conn.peer, { conn, nickname: nickname || '게스트' });
+    const addGuest = (conn, nickname, guestId) => {
+      const entry = {
+        conn,
+        nickname: String(nickname || '게스트').slice(0, 20),
+        guestId: isValidGuestId(guestId) ? guestId : null,
+      };
+      connsRef.current.set(conn.peer, entry);
       syncGuests();
-      conn.send({ type: 'state', state: snapshot() });
+      sendStateTo(entry);
     };
 
     const handleGuestMessage = (guestId, msg) => {
@@ -54,11 +76,19 @@ export function useHostRoom({ enabled, state, onAction }) {
       if (!entry) return;
       if (msg.type === 'hello') {
         entry.nickname = String(msg.nickname || '게스트').slice(0, 20);
+        // 게스트 ID는 처음 한 번만 정함 (연결 중간에 다른 ID로 바꿔치기 불가)
+        if (!entry.guestId && isValidGuestId(msg.guestId)) {
+          entry.guestId = msg.guestId;
+          sendStateTo(entry);
+        }
         syncGuests();
-      } else if (msg.type === 'action' && msg.action) {
+      } else if (msg.type === 'action' && msg.action && typeof msg.action === 'object') {
         onActionRef.current?.(msg.action, {
           nickname: entry.nickname,
+          guestId: entry.guestId,
+          isHost: false,
           reply: (m) => entry.conn.open && entry.conn.send(m),
+          resync: () => sendStateTo(entry),
         });
       }
     };
@@ -77,7 +107,7 @@ export function useHostRoom({ enabled, state, onAction }) {
 
       // ── P2P(WebRTC) 게스트 ──
       thisPeer.on('connection', (conn) => {
-        conn.on('open', () => addGuest(conn, conn.metadata?.nickname));
+        conn.on('open', () => addGuest(conn, conn.metadata?.nickname, conn.metadata?.guestId));
         conn.on('data', (msg) => handleGuestMessage(conn.peer, msg));
         const drop = () => {
           if (connsRef.current.get(conn.peer)?.conn === conn) {
@@ -102,7 +132,7 @@ export function useHostRoom({ enabled, state, onAction }) {
           return;
         }
         if (!entry || (!entry.conn.relay && !entry.conn.open)) {
-          addGuest(createRelayConn(thisPeer, guestId), msg.nickname);
+          addGuest(createRelayConn(thisPeer, guestId), msg.nickname, msg.guestId);
           entry = connsRef.current.get(guestId);
         }
         if (entry.conn.relay) entry.conn.lastSeen = Date.now();
@@ -155,15 +185,24 @@ export function useHostRoom({ enabled, state, onAction }) {
       connsRef.current.clear();
       peer?.destroy();
     };
-  }, [enabled, snapshot, syncGuests]);
+  }, [enabled, sendStateTo, syncGuests]);
 
-  // 상태 변경 시 모든 게스트에게 동기화
+  // 상태 변경 시 모든 게스트에게 각자용 상태로 동기화
   useEffect(() => {
-    const msg = { type: 'state', state: { ...state, guestCount: guests.length } };
-    for (const { conn } of connsRef.current.values()) {
-      if (conn.open) conn.send(msg);
-    }
-  }, [state, guests.length]);
+    for (const entry of connsRef.current.values()) sendStateTo(entry);
+  }, [state, guests, sendStateTo]);
 
-  return { peerId, status, error, guests };
+  /** 특정 게스트(같은 ID의 모든 탭)에게 메시지 */
+  const sendToGuest = useCallback((guestId, msg) => {
+    for (const entry of connsRef.current.values()) {
+      if (entry.guestId === guestId && entry.conn.open) entry.conn.send(msg);
+    }
+  }, []);
+
+  /** 모든 게스트에게 메시지 */
+  const broadcast = useCallback((msg) => {
+    for (const entry of connsRef.current.values()) if (entry.conn.open) entry.conn.send(msg);
+  }, []);
+
+  return { peerId, status, error, guests, sendToGuest, broadcast };
 }

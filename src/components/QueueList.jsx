@@ -8,7 +8,7 @@ import { restrictToVerticalAxis, restrictToParentElement } from '@dnd-kit/modifi
 import { CSS } from '@dnd-kit/utilities';
 import { GripVertical, ListMusic, Trash2 } from 'lucide-react';
 
-function QueueItem({ item, index, onRemove }) {
+function QueueItem({ item, index, onRemove, removable }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: item.id });
   const style = { transform: CSS.Transform.toString(transform), transition };
 
@@ -34,10 +34,14 @@ function QueueItem({ item, index, onRemove }) {
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium text-zinc-100">{item.title}</p>
         <p className="truncate text-xs text-zinc-500">
+          {item.mine && (
+            <span className="mr-1 rounded bg-violet-500/20 px-1.5 py-px text-[10px] font-semibold text-violet-300">내 곡</span>
+          )}
           {item.requestedBy}
           {item.author ? ` · ${item.author}` : ''}
         </p>
       </div>
+      {removable && (
       <button
         type="button"
         aria-label="대기열에서 삭제"
@@ -49,12 +53,14 @@ function QueueItem({ item, index, onRemove }) {
       >
         <Trash2 className="h-4 w-4" />
       </button>
+      )}
     </li>
   );
 }
 
 /** 드래그 앤 드롭(마우스/터치/키보드)으로 순서 변경 가능한 대기열 */
-export default function QueueList({ items, onReorder, onRemove }) {
+/** canRemove(item): 삭제 버튼 표시 여부 (없으면 모두 표시 = 호스트) */
+export default function QueueList({ items, onReorder, onRemove, canRemove = () => true }) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     // 모바일: 살짝 길게 눌러야 드래그 시작 → 일반 스크롤과 충돌 방지
@@ -84,7 +90,7 @@ export default function QueueList({ items, onReorder, onRemove }) {
       <SortableContext items={items.map((it) => it.id)} strategy={verticalListSortingStrategy}>
         <ul className="flex flex-col gap-2">
           {items.map((item, i) => (
-            <QueueItem key={item.id} item={item} index={i} onRemove={onRemove} />
+            <QueueItem key={item.id} item={item} index={i} onRemove={onRemove} removable={canRemove(item)} />
           ))}
         </ul>
       </SortableContext>

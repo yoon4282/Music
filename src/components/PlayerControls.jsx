@@ -36,15 +36,17 @@ export default function PlayerControls({ current, isPlaying, onToggle, onSkip, n
         >
           {isPlaying ? <Pause className="h-5 w-5 fill-current" /> : <Play className="ml-0.5 h-5 w-5 fill-current" />}
         </button>
-        <button
-          type="button"
-          onClick={onSkip}
-          disabled={!current}
-          aria-label="다음 곡"
-          className="flex h-11 w-11 items-center justify-center rounded-full bg-zinc-800 text-zinc-100 transition hover:bg-zinc-700 active:scale-95 disabled:opacity-30"
-        >
-          <SkipForward className="h-5 w-5 fill-current" />
-        </button>
+        {onSkip && (
+          <button
+            type="button"
+            onClick={onSkip}
+            disabled={!current}
+            aria-label="다음 곡"
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-zinc-800 text-zinc-100 transition hover:bg-zinc-700 active:scale-95 disabled:opacity-30"
+          >
+            <SkipForward className="h-5 w-5 fill-current" />
+          </button>
+        )}
       </div>
     </div>
   );
