@@ -3,7 +3,7 @@ import { ExternalLink, Loader2, Plus, Search, X } from 'lucide-react';
 import { SEARCH_ENABLED, parseYouTubeId, searchYouTube, youtubeSearchPageUrl } from '../lib/youtube.js';
 
 /** 유튜브 링크 붙여넣기 또는 (API 키가 있으면) 검색으로 곡 추가 */
-export default function AddSongForm({ onAdd, onSearched, compact = false }) {
+export default function AddSongForm({ onAdd, onSearched, compact = false, disabled = false }) {
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
   const [hint, setHint] = useState(null);
@@ -11,6 +11,7 @@ export default function AddSongForm({ onAdd, onSearched, compact = false }) {
 
   const submit = async (e) => {
     e.preventDefault();
+    if (disabled) return;
     const text = value.trim();
     if (!text) return;
     setHint(null);
@@ -63,17 +64,19 @@ export default function AddSongForm({ onAdd, onSearched, compact = false }) {
           <input
             value={value}
             onChange={(e) => setValue(e.target.value)}
+            disabled={disabled}
             inputMode={SEARCH_ENABLED ? 'search' : 'url'}
             enterKeyHint={SEARCH_ENABLED ? 'search' : 'send'}
             placeholder={SEARCH_ENABLED ? '가수, 노래 제목 또는 유튜브 링크' : '유튜브 링크 붙여넣기'}
             className={`w-full rounded-xl border border-zinc-800 bg-zinc-900 pl-9 pr-3 text-zinc-100 outline-none
               placeholder:text-zinc-600 focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20
+              disabled:cursor-not-allowed disabled:opacity-50
               ${compact ? 'h-10 text-sm' : 'h-12 text-base'}`}
           />
         </div>
         <button
           type="submit"
-          disabled={busy || !value.trim()}
+          disabled={disabled || busy || !value.trim()}
           className={`flex shrink-0 items-center gap-1.5 rounded-xl bg-violet-600 px-4 font-semibold text-white
             transition hover:bg-violet-500 active:scale-95 disabled:opacity-40 ${compact ? 'h-10 text-sm' : 'h-12'}`}
         >
@@ -112,7 +115,8 @@ export default function AddSongForm({ onAdd, onSearched, compact = false }) {
                 <button
                   type="button"
                   onClick={() => pick(r)}
-                  className="flex w-full items-center gap-3 rounded-lg p-2 text-left hover:bg-zinc-800 active:bg-zinc-800"
+                  disabled={disabled}
+                  className="flex w-full items-center gap-3 rounded-lg p-2 text-left hover:bg-zinc-800 active:bg-zinc-800 disabled:pointer-events-none disabled:opacity-40"
                 >
                   <img src={r.thumbnail} alt="" className="h-10 w-16 shrink-0 rounded-md object-cover" />
                   <div className="min-w-0">

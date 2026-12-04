@@ -13,7 +13,7 @@ const INVITE = {
  * 1) 카카오 SDK(키 설정 시): 카카오톡 미리보기 카드로 바로 공유
  * 2) 실패하거나 키가 없으면: 휴대폰은 공유 창, PC는 초대 문구+링크 복사
  */
-export default function ShareButton({ url, onToast, label = '카카오톡 공유', className = '' }) {
+export default function ShareButton({ url, onToast, label = '카카오톡 공유', className = '', disabled = false }) {
   // 클릭 시점에 바로 공유 창을 띄울 수 있도록 SDK를 미리 불러옴 (팝업 차단 방지)
   useEffect(() => {
     if (KAKAO_ENABLED) loadKakao().catch(() => {});
@@ -43,7 +43,7 @@ export default function ShareButton({ url, onToast, label = '카카오톡 공유
     <button
       type="button"
       onClick={share}
-      disabled={!url}
+      disabled={disabled || !url}
       className={`flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#FEE500] px-3 font-semibold text-[#191919] transition hover:brightness-95 active:scale-95 disabled:opacity-40 ${className}`}
     >
       <MessageCircle className="h-4 w-4 shrink-0 fill-current" />

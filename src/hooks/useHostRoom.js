@@ -74,6 +74,11 @@ export function useHostRoom({ enabled, state, getStateFor, onAction }) {
       if (!msg || typeof msg !== 'object') return;
       const entry = connsRef.current.get(guestId);
       if (!entry) return;
+      if (msg.type === 'ping') {
+        // 게스트의 연결 확인 → 응답 (P2P·중계 공통)
+        if (entry.conn.open) entry.conn.send({ type: 'pong' });
+        return;
+      }
       if (msg.type === 'hello') {
         entry.nickname = String(msg.nickname || '게스트').slice(0, 20);
         // 게스트 ID는 처음 한 번만 정함 (연결 중간에 다른 ID로 바꿔치기 불가)
@@ -166,6 +171,14 @@ export function useHostRoom({ enabled, state, getStateFor, onAction }) {
     try { savedId = localStorage.getItem(PEER_ID_KEY); } catch { /* ignore */ }
     create(savedId || `jb-${randomId(8)}`);
 
+    // 호스트 화면을 닫거나 새로고침하면 게스트에게 바로 알림 (P2P는 끊김 감지에 30초 이상 걸림)
+    const announceLeave = () => {
+      for (const { conn } of connsRef.current.values()) {
+        try { if (conn.open) conn.send({ type: 'host-left' }); } catch { /* ignore */ }
+      }
+    };
+    window.addEventListener('pagehide', announceLeave);
+
     // 응답 없는 중계 게스트 정리
     const sweep = setInterval(() => {
       let changed = false;
@@ -180,6 +193,7 @@ export function useHostRoom({ enabled, state, getStateFor, onAction }) {
 
     return () => {
       disposed = true;
+      window.removeEventListener('pagehide', announceLeave);
       clearInterval(sweep);
       offRelay();
       connsRef.current.clear();

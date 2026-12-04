@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ListMusic, Loader2, Music, SkipForward, Users, Vote, Wifi, WifiOff } from 'lucide-react';
+import { AlertTriangle, ListMusic, Loader2, Music, RefreshCw, SkipForward, Users, Vote, Wifi, WifiOff } from 'lucide-react';
 import AddSongForm from '../components/AddSongForm.jsx';
 import ShareButton from '../components/ShareButton.jsx';
 import QuotaRing from '../components/QuotaRing.jsx';
@@ -20,19 +20,76 @@ function readNick() {
   }
 }
 
-const STATUS_TEXT = {
-  connecting: '호스트에 연결 중…',
-  connected: '연결됨',
-  reconnecting: '연결이 끊겨 재연결 중…',
-  'not-found': '방을 찾을 수 없어요. 호스트 화면의 QR을 다시 스캔하세요.',
+/** 헤더 한 줄 상태 문구 */
+function statusLabel(connState, mode) {
+  if (connState === 'connected') return mode === 'relay' ? '연결됨 (중계 모드)' : '연결됨';
+  if (connState === 'reconnecting') return '연결이 끊겨 다시 연결 중…';
+  if (connState === 'failed') return '연결 실패';
+  return mode === 'relay' ? '중계 모드로 연결 중…' : '호스트에 연결 중…';
+}
+
+const FAIL_TEXT = {
+  'not-found': {
+    title: '방이 종료됐거나 코드가 잘못됐어요',
+    body: '호스트 화면이 켜져 있는지 확인하고, 호스트 화면의 QR을 다시 스캔해 주세요.',
+  },
+  timeout: {
+    title: '호스트와 연결할 수 없어요',
+    body: '호스트 화면이 켜져 있는지, 휴대폰 인터넷 연결이 괜찮은지 확인해 주세요.',
+  },
 };
+
+/** 연결 중·재연결 중·실패 안내 (연결되면 아무것도 안 보임) */
+function ConnectionNotice({ connState, failReason, hostId, onRetry }) {
+  if (connState === 'connected' || connState === 'connecting') return null;
+  if (connState === 'reconnecting') {
+    return (
+      <div role="status" className="flex items-center gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">
+        <Loader2 className="h-5 w-5 shrink-0 animate-spin text-amber-300" />
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold">호스트와 연결이 끊겼어요</p>
+          <p className="text-xs text-amber-100/70">자동으로 다시 연결하는 중이에요. 그동안은 신청·조작을 할 수 없어요.</p>
+        </div>
+        <button
+          type="button"
+          onClick={onRetry}
+          className="shrink-0 whitespace-nowrap rounded-lg bg-amber-400/20 px-3 py-1.5 text-xs font-semibold text-amber-100 hover:bg-amber-400/30"
+        >
+          지금 다시 연결
+        </button>
+      </div>
+    );
+  }
+  const text = FAIL_TEXT[failReason] || FAIL_TEXT.timeout;
+  return (
+    <div role="alert" className="flex flex-col gap-3 rounded-2xl border border-red-500/30 bg-red-500/10 p-4">
+      <div className="flex gap-3">
+        <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-300" />
+        <div className="min-w-0">
+          <p className="font-semibold text-red-100">{text.title}</p>
+          <p className="mt-1 text-xs text-red-100/70">{text.body}</p>
+          <p className="mt-1 text-xs text-red-100/50">
+            방 코드 <span className="font-mono text-red-100/80">{hostId}</span> · 자동으로 계속 다시 시도하고 있어요
+          </p>
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={onRetry}
+        className="flex h-11 items-center justify-center gap-2 rounded-xl bg-white text-sm font-semibold text-zinc-900 transition hover:bg-zinc-200 active:scale-[0.98]"
+      >
+        <RefreshCw className="h-4 w-4" /> 다시 연결
+      </button>
+    </div>
+  );
+}
 
 /** 모바일 리모컨 UI: 영상 플레이어 없이 곡 추가 + 닉네임 + 대기열 */
 export default function GuestView({ hostId }) {
   const { toasts, push } = useToasts();
   const [nickDraft, setNickDraft] = useState(readNick);
   const [nickname, setNickname] = useState(nickDraft);
-  const { status, mode, room, send } = useGuestRoom({ hostId, nickname, onToast: push });
+  const { connState, failReason, mode, room, send, retry } = useGuestRoom({ hostId, nickname, onToast: push });
 
   // 입력 후 잠시 멈추면 닉네임 확정
   useEffect(() => {
@@ -46,7 +103,8 @@ export default function GuestView({ hostId }) {
     return () => clearTimeout(t);
   }, [nickDraft, nickname]);
 
-  const connected = status === 'connected';
+  const connected = connState === 'connected';
+  const offline = !connected; // 연결 중·재연결 중·실패 → 모든 입력과 버튼 비활성화
   const inviteUrl = `${window.location.origin}${window.location.pathname}?hostId=${encodeURIComponent(hostId)}`;
 
   return (
@@ -58,17 +116,20 @@ export default function GuestView({ hostId }) {
           </div>
           <div>
             <h1 className="text-base font-bold leading-tight text-white">Jukebox Remote</h1>
-            <p className={`flex items-center gap-1 text-xs ${connected ? 'text-emerald-400' : 'text-amber-400'}`}>
-              {connected ? <Wifi className="h-3 w-3" /> : status === 'connecting' ? <Loader2 className="h-3 w-3 animate-spin" /> : <WifiOff className="h-3 w-3" />}
-              {status === 'not-found'
-                ? STATUS_TEXT['not-found']
-                : mode === 'relay'
-                ? connected
-                  ? '연결됨 (중계 모드)'
-                  : status === 'reconnecting'
-                    ? '중계 모드: 호스트 응답 없음 (재시도 중…)'
-                    : '중계 모드로 연결 중…'
-                : STATUS_TEXT[status]}
+            <p
+              data-conn-state={connState}
+              className={`flex items-center gap-1 text-xs ${
+                connected ? 'text-emerald-400' : connState === 'failed' ? 'text-red-400' : 'text-amber-400'
+              }`}
+            >
+              {connected ? (
+                <Wifi className="h-3 w-3" />
+              ) : connState === 'failed' ? (
+                <WifiOff className="h-3 w-3" />
+              ) : (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              )}
+              {statusLabel(connState, mode)}
             </p>
           </div>
         </div>
@@ -78,14 +139,16 @@ export default function GuestView({ hostId }) {
               <Users className="h-3.5 w-3.5" /> {room.guestCount}명
             </span>
           )}
-          <ShareButton url={inviteUrl} onToast={push} label="초대" className="h-8 rounded-full px-3 text-xs" />
+          <ShareButton url={inviteUrl} onToast={push} label="초대" disabled={offline} className="h-8 rounded-full px-3 text-xs" />
         </div>
       </header>
 
       <p className="-mt-2 px-1 text-xs text-zinc-500">
         방 코드 <span className="font-mono text-zinc-300">{hostId}</span>
-        {!connected && ' · 호스트 화면의 방 코드와 같은지 확인하세요'}
+        {connState === 'connecting' && ' · 호스트 화면의 방 코드와 같은지 확인하세요'}
       </p>
+
+      <ConnectionNotice connState={connState} failReason={failReason} hostId={hostId} onRetry={retry} />
 
       <section className="flex flex-col gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4">
         <label className="flex items-center gap-3">
@@ -94,10 +157,15 @@ export default function GuestView({ hostId }) {
             value={nickDraft}
             onChange={(e) => setNickDraft(e.target.value)}
             maxLength={20}
-            className="h-10 min-w-0 flex-1 rounded-xl border border-zinc-800 bg-zinc-900 px-3 text-base text-zinc-100 outline-none focus:border-violet-500"
+            disabled={offline}
+            className="h-10 min-w-0 flex-1 rounded-xl border border-zinc-800 bg-zinc-900 px-3 text-base text-zinc-100 outline-none focus:border-violet-500 disabled:cursor-not-allowed disabled:opacity-50"
           />
         </label>
-        <AddSongForm onAdd={(r) => send({ type: 'add', ...r })} onSearched={(r) => send({ type: 'search', ...r })} />
+        <AddSongForm
+          disabled={offline}
+          onAdd={(r) => send({ type: 'add', ...r })}
+          onSearched={(r) => send({ type: 'search', ...r })}
+        />
         {room?.limits && (
           <p
             className={`px-1 text-xs ${
@@ -110,7 +178,10 @@ export default function GuestView({ hostId }) {
         )}
       </section>
 
-      <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4">
+      <section
+        aria-disabled={offline}
+        className={`rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 transition ${offline && room ? 'opacity-60' : ''}`}
+      >
         <p className="mb-3 text-xs font-medium uppercase tracking-wider text-violet-400">
           {room?.isPlaying ? '▶ 지금 재생 중' : '현재 곡'}
         </p>
@@ -120,6 +191,7 @@ export default function GuestView({ hostId }) {
           nextCount={room?.queue.length ?? 0}
           onToggle={() => send({ type: 'toggle' })}
           onSkip={room?.skip?.canSkip ? () => send({ type: 'skip' }) : undefined}
+          disabled={offline}
         />
         {room?.current && room.skip?.canSkip && (
           <p className="mt-3 flex items-center gap-1.5 text-xs text-violet-300">
@@ -130,8 +202,9 @@ export default function GuestView({ hostId }) {
           <button
             type="button"
             onClick={() => send({ type: 'skip' })}
+            disabled={offline}
             aria-pressed={room.skip.voted}
-            className={`mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold transition active:scale-[0.98] ${
+            className={`mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold transition active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40 ${
               room.skip.voted
                 ? 'bg-amber-400/15 text-amber-200 ring-1 ring-amber-400/50 hover:bg-amber-400/20'
                 : 'bg-zinc-800 text-zinc-100 hover:bg-zinc-700'
@@ -144,13 +217,15 @@ export default function GuestView({ hostId }) {
         )}
       </section>
 
-      <section className="flex flex-col gap-3">
+      <section aria-disabled={offline} className={`flex flex-col gap-3 transition ${offline && room ? 'opacity-60' : ''}`}>
         <h2 className="flex items-center gap-2 px-1 font-semibold text-zinc-100">
           <ListMusic className="h-4 w-4 text-violet-400" /> 대기열
           <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs tabular-nums text-zinc-400">
             {room?.queue.length ?? 0}
           </span>
-          <span className="ml-auto text-xs font-normal text-zinc-500">길게 눌러 순서 변경</span>
+          <span className="ml-auto text-xs font-normal text-zinc-500">
+            {offline && room ? '연결이 끊기기 전 상태' : '길게 눌러 순서 변경'}
+          </span>
           {room?.searchUsage && <QuotaRing usage={room.searchUsage} />}
         </h2>
         {room ? (
@@ -159,10 +234,15 @@ export default function GuestView({ hostId }) {
             onReorder={(activeId, overId) => send({ type: 'reorder', activeId, overId })}
             onRemove={(id) => send({ type: 'remove', id })}
             canRemove={(item) => Boolean(item.mine)}
+            disabled={offline}
           />
+        ) : connState === 'failed' ? (
+          // 무한 로딩 대신: 실패하면 스피너를 멈추고 안내만
+          <p className="py-10 text-center text-sm text-zinc-500">호스트와 연결되면 대기열이 여기에 보여요</p>
         ) : (
-          <div className="flex justify-center py-10">
+          <div className="flex flex-col items-center gap-2 py-10 text-sm text-zinc-500">
             <Loader2 className="h-6 w-6 animate-spin text-zinc-600" />
+            대기열을 불러오는 중…
           </div>
         )}
       </section>

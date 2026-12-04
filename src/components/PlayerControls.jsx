@@ -1,7 +1,7 @@
 import { Pause, Play, SkipForward, User } from 'lucide-react';
 
 /** 현재 곡 정보 + 재생/일시정지/스킵 (호스트·게스트 공용) */
-export default function PlayerControls({ current, isPlaying, onToggle, onSkip, nextCount = 0 }) {
+export default function PlayerControls({ current, isPlaying, onToggle, onSkip, nextCount = 0, disabled = false }) {
   return (
     <div className="flex items-center gap-3 sm:gap-4">
       {current ? (
@@ -30,7 +30,7 @@ export default function PlayerControls({ current, isPlaying, onToggle, onSkip, n
         <button
           type="button"
           onClick={onToggle}
-          disabled={!current}
+          disabled={disabled || !current}
           aria-label={isPlaying ? '일시정지' : '재생'}
           className="flex h-12 w-12 items-center justify-center rounded-full bg-white text-zinc-950 transition hover:scale-105 active:scale-95 disabled:opacity-30"
         >
@@ -40,7 +40,7 @@ export default function PlayerControls({ current, isPlaying, onToggle, onSkip, n
           <button
             type="button"
             onClick={onSkip}
-            disabled={!current}
+            disabled={disabled || !current}
             aria-label="다음 곡"
             className="flex h-11 w-11 items-center justify-center rounded-full bg-zinc-800 text-zinc-100 transition hover:bg-zinc-700 active:scale-95 disabled:opacity-30"
           >

@@ -8,8 +8,8 @@ import { restrictToVerticalAxis, restrictToParentElement } from '@dnd-kit/modifi
 import { CSS } from '@dnd-kit/utilities';
 import { GripVertical, ListMusic, Trash2 } from 'lucide-react';
 
-function QueueItem({ item, index, onRemove, removable }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: item.id });
+function QueueItem({ item, index, onRemove, removable, disabled }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: item.id, disabled });
   const style = { transform: CSS.Transform.toString(transform), transition };
 
   return (
@@ -62,7 +62,7 @@ function QueueItem({ item, index, onRemove, removable }) {
 
 /** 드래그 앤 드롭(마우스/터치/키보드)으로 순서 변경 가능한 대기열 */
 /** canRemove(item): 삭제 버튼 표시 여부 (없으면 모두 표시 = 호스트) */
-export default function QueueList({ items, onReorder, onRemove, canRemove = () => true }) {
+export default function QueueList({ items, onReorder, onRemove, canRemove = () => true, disabled = false }) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     // 모바일: 살짝 길게 눌러야 드래그 시작 → 일반 스크롤과 충돌 방지
@@ -92,7 +92,7 @@ export default function QueueList({ items, onReorder, onRemove, canRemove = () =
       <SortableContext items={items.map((it) => it.id)} strategy={verticalListSortingStrategy}>
         <ul className="@container flex flex-col gap-2">
           {items.map((item, i) => (
-            <QueueItem key={item.id} item={item} index={i} onRemove={onRemove} removable={canRemove(item)} />
+            <QueueItem key={item.id} item={item} index={i} onRemove={onRemove} removable={!disabled && canRemove(item)} disabled={disabled} />
           ))}
         </ul>
       </SortableContext>

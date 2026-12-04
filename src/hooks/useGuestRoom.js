@@ -8,6 +8,27 @@ import { getGuestId } from '../lib/identity.js';
 const P2P_TIMEOUT = 8000; // 이 시간 안에 P2P가 안 열리면 중계 모드로 전환
 const PING_INTERVAL = 10000;
 const HOST_SILENCE_LIMIT = 30000;
+const P2P_PING_INTERVAL = 5000; // P2P 연결도 주기적으로 호스트 생존 확인
+const P2P_SILENCE_LIMIT = 12000; // 이 시간 동안 호스트 응답이 없으면 끊긴 것으로 판단
+// 연결이 안 된 채 이 시간이 지나면 '실패'로 표시 (자동 재시도는 뒤에서 계속됨)
+const FIRST_CONNECT_LIMIT = 20000; // 처음 접속
+const RECONNECT_LIMIT = 30000; // 연결됐다가 끊긴 뒤
+
+/**
+ * 화면에 보여줄 연결 상태 (4가지)
+ *  - connecting   : 처음 접속 중
+ *  - connected    : 연결됨
+ *  - reconnecting : 연결됐다가 끊겨서 다시 연결 중
+ *  - failed       : 방이 없음(종료·잘못된 코드) 또는 오래 연결이 안 됨
+ *                   → 실패 상태에서도 자동 재연결은 계속, 성공하면 바로 connected로 바뀜
+ * failReason: 'not-found' | 'timeout'
+ */
+export function deriveConnState({ raw, everConnected, stalled }) {
+  if (raw === 'connected') return { state: 'connected', failReason: null };
+  if (raw === 'not-found') return { state: 'failed', failReason: 'not-found' };
+  if (stalled) return { state: 'failed', failReason: 'timeout' };
+  return { state: everConnected ? 'reconnecting' : 'connecting', failReason: null };
+}
 
 /**
  * 게스트 쪽: 호스트에 연결해 상태를 수신.
@@ -15,8 +36,12 @@ const HOST_SILENCE_LIMIT = 30000;
  * 2) 방화벽으로 막히면 시그널링 서버 WebSocket을 통한 중계 모드로 자동 전환
  */
 export function useGuestRoom({ hostId, nickname, onToast }) {
-  // connecting | connected | reconnecting | not-found
+  // 내부 상태: connecting | connected | reconnecting | not-found  (화면용 4단계는 deriveConnState로 변환)
   const [status, setStatus] = useState('connecting');
+  const [nonce, setNonce] = useState(0); // '다시 연결' 버튼 → 연결을 처음부터 새로 시작
+  const [stalled, setStalled] = useState(false);
+  const everConnectedRef = useRef(false);
+  const lostSinceRef = useRef(Date.now()); // 연결이 안 된 상태가 시작된 시각
   const [mode, setMode] = useState('p2p'); // p2p | relay
   const [room, setRoom] = useState(null); // { current, queue, isPlaying, guestCount }
 
@@ -27,6 +52,8 @@ export function useGuestRoom({ hostId, nickname, onToast }) {
   onToastRef.current = onToast;
 
   useEffect(() => {
+    setStatus('connecting');
+    setMode('p2p');
     let disposed = false;
     let retryTimer = null;
     let openTimer = null;
@@ -37,13 +64,33 @@ export function useGuestRoom({ hostId, nickname, onToast }) {
     let hostMissing = false; // 시그널링 서버에 해당 방(호스트 ID)이 없음
     let lastProbe = 0;
     let lastHostMessage = 0;
+    let p2pHeartbeat = null;
+    let hostAnswersPing = false; // 예전 버전 호스트는 P2P ping에 답하지 않으므로, 한 번이라도 답한 경우에만 끊김 판단
     const peer = new Peer(PEER_OPTIONS);
 
     const handleHostMessage = (msg) => {
       lastHostMessage = Date.now();
-      if (msg?.type === 'state') setRoom(msg.state);
+      if (msg?.type === 'pong') hostAnswersPing = true;
+      else if (msg?.type === 'state') setRoom(msg.state);
       else if (msg?.type === 'toast') onToastRef.current?.(msg.message, msg.kind);
+      else if (msg?.type === 'host-left') onHostLeft();
     };
+
+    /** 호스트가 화면을 닫았다고 알려옴 → 바로 '재연결 중'으로, 재시도는 기존 로직대로 */
+    function onHostLeft() {
+      if (disposed) return;
+      setStatus('reconnecting');
+      if (relayMode) {
+        lastHostMessage = 0; // 다음 ping 주기에 호스트 존재 여부 확인(probe)
+        lastProbe = 0;
+        return;
+      }
+      const conn = connRef.current;
+      connRef.current = null; // onLost가 중복 처리하지 않도록
+      clearInterval(p2pHeartbeat);
+      try { conn?.close(); } catch { /* ignore */ }
+      scheduleRetry();
+    }
 
     const scheduleRetryForce = () => {
       clearTimeout(retryTimer);
@@ -61,9 +108,9 @@ export function useGuestRoom({ hostId, nickname, onToast }) {
     const offRelay = onRelay(peer, (src, msg) => {
       if (src !== hostId || !relayMode) return;
       hostMissing = false;
-      if (msg?.type !== 'pong') handleHostMessage(msg);
-      else lastHostMessage = Date.now();
-      setStatus('connected');
+      if (msg?.type === 'pong') lastHostMessage = Date.now();
+      else handleHostMessage(msg);
+      if (msg?.type !== 'host-left') setStatus('connected');
     });
 
     const startRelay = () => {
@@ -117,13 +164,28 @@ export function useGuestRoom({ hostId, nickname, onToast }) {
         clearTimeout(openTimer);
         everOpened = true;
         attempts = 0;
+        lastHostMessage = Date.now();
         setStatus('connected');
         conn.send({ type: 'hello', nickname: nicknameRef.current, guestId: getGuestId() });
+        // 호스트 생존 확인 (브라우저가 P2P 끊김을 알아차리는 데 30초 넘게 걸릴 수 있음)
+        clearInterval(p2pHeartbeat);
+        p2pHeartbeat = setInterval(() => {
+          if (disposed || connRef.current !== conn) return clearInterval(p2pHeartbeat);
+          try { conn.send({ type: 'ping' }); } catch { /* ignore */ }
+          if (hostAnswersPing && Date.now() - lastHostMessage > P2P_SILENCE_LIMIT) {
+            clearInterval(p2pHeartbeat);
+            connRef.current = null;
+            try { conn.close(); } catch { /* ignore */ }
+            setStatus('reconnecting');
+            scheduleRetry();
+          }
+        }, P2P_PING_INTERVAL);
       });
       conn.on('data', handleHostMessage);
       const onLost = () => {
         if (disposed || connRef.current !== conn || relayMode) return;
         clearTimeout(openTimer);
+        clearInterval(p2pHeartbeat);
         if (hostMissing) return; // 방이 없어서 실패한 것 → 재시도는 에러 핸들러가 처리
         // 한 번도 열리지 못하고 실패 → 방화벽이 P2P를 막는 네트워크. 바로 중계 모드로.
         if (!everOpened) {
@@ -164,11 +226,40 @@ export function useGuestRoom({ hostId, nickname, onToast }) {
       clearTimeout(retryTimer);
       clearTimeout(openTimer);
       clearInterval(pingTimer);
+      clearInterval(p2pHeartbeat);
       if (relayMode) sendRelay(peer, hostId, { type: 'bye' });
       offRelay();
       peer.destroy();
     };
-  }, [hostId]);
+  }, [hostId, nonce]);
+
+  // 연결이 안 된 시간이 길어지면 '실패'로 (자동 재시도는 계속)
+  useEffect(() => {
+    if (status === 'connected') {
+      everConnectedRef.current = true;
+      setStalled(false);
+      return undefined;
+    }
+    const limit = everConnectedRef.current ? RECONNECT_LIMIT : FIRST_CONNECT_LIMIT;
+    const check = () => setStalled(Date.now() - lostSinceRef.current > limit);
+    check();
+    const t = setInterval(check, 1000);
+    return () => clearInterval(t);
+  }, [status, nonce]);
+
+  // 연결됨 → 끊김으로 바뀌는 순간을 기록
+  const prevStatusRef = useRef(status);
+  if (prevStatusRef.current !== status) {
+    if (prevStatusRef.current === 'connected') lostSinceRef.current = Date.now();
+    prevStatusRef.current = status;
+  }
+
+  /** '다시 연결' 버튼: 대기 중인 재시도를 기다리지 않고 처음부터 다시 연결 */
+  const retry = useCallback(() => {
+    lostSinceRef.current = Date.now();
+    setStalled(false);
+    setNonce((n) => n + 1);
+  }, []);
 
   // 닉네임 변경 시 호스트에 알림
   useEffect(() => {
@@ -176,9 +267,12 @@ export function useGuestRoom({ hostId, nickname, onToast }) {
     if (conn?.open) conn.send({ type: 'hello', nickname, guestId: getGuestId() });
   }, [nickname]);
 
+  const statusRef = useRef(status);
+  statusRef.current = status;
+
   const send = useCallback((action) => {
     const conn = connRef.current;
-    if (!conn?.open) {
+    if (!conn?.open || statusRef.current !== 'connected') {
       onToastRef.current?.('호스트와 연결되어 있지 않습니다.', 'error');
       return false;
     }
@@ -194,5 +288,11 @@ export function useGuestRoom({ hostId, nickname, onToast }) {
     return true;
   }, []);
 
-  return { status, mode, room, send };
+  const { state: connState, failReason } = deriveConnState({
+    raw: status,
+    everConnected: everConnectedRef.current,
+    stalled,
+  });
+
+  return { connState, failReason, mode, room, send, retry };
 }
