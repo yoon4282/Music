@@ -10,6 +10,7 @@ import Toasts from '../components/Toasts.jsx';
 import { useHostRoom } from '../hooks/useHostRoom.js';
 import { useToasts } from '../hooks/useToasts.js';
 import { useWakeLock } from '../hooks/useWakeLock.js';
+import { SAVE_INTERVAL, loadPosition, savePosition } from '../lib/position.js';
 import { findItem, loadState, queueReducer, saveState } from '../lib/queue.js';
 import { HOST_REQUESTER } from '../lib/identity.js';
 import { canRemove, canSkipDirectly, effectiveVoters, neededVotes, toggleVote } from '../lib/permissions.js';
@@ -47,7 +48,8 @@ export default function HostView() {
   const [, setTick] = useState(0); // 날짜 변경(초기화) 반영용
   const usage = currentUsage(usageRaw);
   const [playerKey, setPlayerKey] = useState(0); // 바뀌면 플레이어를 새로 만듦 (로그인 반영)
-  const [resumeAt, setResumeAt] = useState(0);
+  // 새로고침 전에 듣던 위치 (같은 곡일 때만) → 첫 곡을 그 위치부터 재생
+  const [resumeAt, setResumeAt] = useState(() => loadPosition(state.current?.id));
   const [loginOpened, setLoginOpened] = useState(false);
   const playerRef = useRef(null);
   const { toasts, push } = useToasts();
@@ -65,6 +67,22 @@ export default function HostView() {
   votesRef.current = votes;
 
   useEffect(() => saveState(state), [state]);
+
+  // 재생 위치를 5초마다 + 페이지를 떠날 때 저장
+  useEffect(() => {
+    if (!started) return undefined;
+    const save = () => {
+      const cur = stateRef.current.current;
+      const t = playerRef.current?.getCurrentTime?.();
+      if (cur && t > 0) savePosition(cur.id, t);
+    };
+    const timer = setInterval(save, SAVE_INTERVAL);
+    window.addEventListener('pagehide', save);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('pagehide', save);
+    };
+  }, [started]);
 
   // ① 재생 중이거나 대기열이 있으면 탭 닫기·새로고침 전에 경고
   //    (취소하면 pagehide가 안 일어나므로 게스트 연결도 그대로 유지됨)
