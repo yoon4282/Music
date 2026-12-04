@@ -125,6 +125,23 @@ export default function HostView() {
     setVotes({ itemId: state.current?.id ?? null, voters: [] });
   }, [state.current?.id]);
 
+  /**
+   * 페이드 아웃(0.3초) 후 다음 곡
+   * 페이드 중에 스킵이 또 들어와도(호스트 버튼·게스트·투표) 한 곡만 넘김
+   */
+  const skippingRef = useRef(null);
+  const fadeNext = useCallback(async () => {
+    const cur = stateRef.current.current;
+    if (!cur || skippingRef.current === cur.id) return;
+    skippingRef.current = cur.id;
+    try {
+      await playerRef.current?.fadeOut?.(300);
+    } finally {
+      skippingRef.current = null;
+    }
+    if (stateRef.current.current?.id === cur.id) dispatch({ type: 'NEXT' });
+  }, []);
+
   /** 투표 결과 확인 → 과반수면 다음 곡 */
   const checkVotes = useCallback(
     (nextVotes) => {
@@ -132,14 +149,14 @@ export default function HostView() {
       if (!cur) return false;
       const valid = effectiveVoters(nextVotes, cur.id, connectedRef.current);
       if (valid.length > 0 && valid.length >= neededVotes(connectedRef.current.size)) {
-        dispatch({ type: 'NEXT' });
+        fadeNext();
         push('🗳️ 스킵 투표 통과! 다음 곡으로 넘어가요');
         roomApiRef.current.broadcast({ type: 'toast', message: '🗳️ 스킵 투표 통과! 다음 곡으로 넘어가요' });
         return true;
       }
       return false;
     },
-    [push],
+    [push, fadeNext],
   );
 
   /**
@@ -216,7 +233,7 @@ export default function HostView() {
           const cur = stateRef.current.current;
           if (!cur) return;
           if (canSkipDirectly(cur, actor)) {
-            dispatch({ type: 'NEXT' });
+            fadeNext();
             if (!actor.isHost) push(`${nickname} 님이 자기 곡을 스킵했어요`);
             return;
           }

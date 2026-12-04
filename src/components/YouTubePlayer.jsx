@@ -33,15 +33,72 @@ const YouTubePlayer = forwardRef(function YouTubePlayer({ item, startAt = 0, onE
   const loadedItemRef = useRef(null); // 지금 플레이어에 올라간 곡 (에러가 어느 곡 것인지 판단용)
   cb.current = { onEnded, onPlayingChange, onError };
 
+  // ── 볼륨 페이드 ──
+  // volumeRef: 사용자가 맞춘 볼륨(유튜브 플레이어 볼륨 조절 반영). 페이드 중에는 갱신하지 않음
+  const volumeRef = useRef(null);
+  const fadeTimerRef = useRef(null);
+  const fadeDoneRef = useRef(null);
+  const pendingFadeInRef = useRef(null); // 재생이 실제로 시작되면(상태 1) 이 볼륨까지 페이드 인
+
+  const isFading = () => fadeTimerRef.current !== null || pendingFadeInRef.current !== null;
+  /** 지금 기준이 되는 사용자 볼륨 (페이드 중이 아니면 플레이어에서 읽어 갱신) */
+  const userVolume = () => {
+    const p = playerRef.current;
+    if (!isFading()) {
+      const v = p?.getVolume?.();
+      if (typeof v === 'number' && v > 0) volumeRef.current = v;
+    }
+    return volumeRef.current ?? 100;
+  };
+  const stopFade = () => {
+    clearInterval(fadeTimerRef.current);
+    fadeTimerRef.current = null;
+    fadeDoneRef.current?.();
+    fadeDoneRef.current = null;
+  };
+  /** from → to 볼륨으로 ms 동안 변경 */
+  const fade = (from, to, ms) =>
+    new Promise((resolve) => {
+      stopFade();
+      const p = playerRef.current;
+      if (!p?.setVolume || p.isMuted?.()) return resolve();
+      const steps = Math.max(1, Math.round(ms / 30));
+      let i = 0;
+      p.setVolume(from);
+      fadeDoneRef.current = resolve;
+      fadeTimerRef.current = setInterval(() => {
+        i += 1;
+        p.setVolume(Math.round(from + ((to - from) * i) / steps));
+        if (i >= steps) stopFade();
+      }, ms / steps);
+    });
+
   useImperativeHandle(ref, () => ({
-    play: () => playerRef.current?.playVideo?.(),
     getCurrentTime: () => playerRef.current?.getCurrentTime?.() ?? 0,
-    pause: () => playerRef.current?.pauseVideo?.(),
-    toggle: () => {
+    /** 재생 중이면 볼륨을 0까지 줄임 (스킵 전에 사용). 재생 중이 아니면 바로 끝남 */
+    fadeOut: async (ms = 300) => {
+      const p = playerRef.current;
+      if (p?.getPlayerState?.() !== 1) return;
+      const v = userVolume();
+      pendingFadeInRef.current = null;
+      await fade(p.getVolume?.() ?? v, 0, ms);
+    },
+    /** 재생 ↔ 일시정지 (일시정지는 페이드 아웃 후, 재생은 페이드 인) */
+    toggle: async (ms = 300) => {
       const p = playerRef.current;
       if (!p?.getPlayerState) return;
-      if (p.getPlayerState() === 1) p.pauseVideo();
-      else p.playVideo();
+      const v = userVolume();
+      if (p.getPlayerState() === 1) {
+        pendingFadeInRef.current = null;
+        await fade(p.getVolume?.() ?? v, 0, ms);
+        p.pauseVideo();
+        p.setVolume?.(v); // 멈춘 뒤 볼륨 표시는 원래대로
+      } else {
+        stopFade();
+        p.setVolume?.(0);
+        pendingFadeInRef.current = v;
+        p.playVideo();
+      }
     },
   }));
 
@@ -62,7 +119,15 @@ const YouTubePlayer = forwardRef(function YouTubePlayer({ item, startAt = 0, onE
               // ENDED → 다음 곡
               cb.current.onPlayingChange?.(false);
               cb.current.onEnded?.();
-            } else if (e.data === 1) cb.current.onPlayingChange?.(true);
+            } else if (e.data === 1) {
+              cb.current.onPlayingChange?.(true);
+              // 실제로 소리가 나기 시작할 때 페이드 인
+              const target = pendingFadeInRef.current;
+              if (target !== null) {
+                pendingFadeInRef.current = null;
+                fade(0, target, 300);
+              }
+            }
             else if (e.data === 2) cb.current.onPlayingChange?.(false);
           },
           // 2: 잘못된 ID, 5: HTML5 오류, 100: 삭제/비공개, 101·150: 퍼가기 금지
@@ -72,6 +137,7 @@ const YouTubePlayer = forwardRef(function YouTubePlayer({ item, startAt = 0, onE
     });
     return () => {
       cancelled = true;
+      clearInterval(fadeTimerRef.current);
       try { playerRef.current?.destroy(); } catch { /* ignore */ }
       playerRef.current = null;
     };
@@ -84,6 +150,11 @@ const YouTubePlayer = forwardRef(function YouTubePlayer({ item, startAt = 0, onE
     const p = playerRef.current;
     loadedItemRef.current = item || null;
     if (videoId) {
+      // 새 곡은 볼륨 0에서 시작 → 재생이 시작되면 페이드 인
+      const v = userVolume();
+      stopFade();
+      p.setVolume?.(0);
+      pendingFadeInRef.current = v;
       p.loadVideoById({ videoId, startSeconds: startAtRef.current || 0 });
       startAtRef.current = 0; // 이어보기는 첫 곡에만 적용
     } else p.stopVideo();
