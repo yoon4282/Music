@@ -44,9 +44,9 @@ export default function ShareButton({ url, onToast, label = '카카오톡 공유
       type="button"
       onClick={share}
       disabled={!url}
-      className={`flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#FEE500] px-3 font-semibold text-[#191919] transition hover:brightness-95 active:scale-95 disabled:opacity-40 ${className}`}
+      className={`flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#FEE500] px-3 font-semibold text-[#191919] transition hover:brightness-95 active:scale-95 disabled:opacity-40 ${className}`}
     >
-      <MessageCircle className="h-4 w-4 fill-current" />
+      <MessageCircle className="h-4 w-4 shrink-0 fill-current" />
       {label}
     </button>
   );

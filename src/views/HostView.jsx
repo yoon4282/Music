@@ -306,11 +306,12 @@ export default function HostView() {
   const joinUrl = peerId ? `${window.location.origin}${window.location.pathname}?hostId=${peerId}` : '';
 
   return (
-    <div className="min-h-dvh bg-zinc-950 md:grid md:h-dvh md:grid-cols-3 md:overflow-hidden">
+    // 2 : 1 그리드. 오른쪽 패널은 최소 22rem(352px)을 보장하고 남는 폭은 왼쪽 플레이어가 가져감
+    <div className="min-h-dvh bg-zinc-950 md:grid md:h-dvh md:grid-cols-[minmax(0,2fr)_minmax(22rem,1fr)] md:overflow-hidden">
       {!started && <StartOverlay onStart={() => setStarted(true)} restoredCount={restoredCount} />}
 
       {/* ── 왼쪽(2): 플레이어 + 컨트롤 ── */}
-      <main className="flex flex-col md:col-span-2 md:min-h-0 md:border-r md:border-zinc-900">
+      <main className="flex min-w-0 flex-col md:min-h-0 md:border-r md:border-zinc-900">
         <div className="relative aspect-video w-full bg-black md:aspect-auto md:flex-1">
           {started && (
             <YouTubePlayer
@@ -377,7 +378,7 @@ export default function HostView() {
       </main>
 
       {/* ── 오른쪽(1): 상단 QR / 하단 대기열 ── */}
-      <aside className="flex flex-col gap-4 p-4 md:min-h-0">
+      <aside className="flex min-w-0 flex-col gap-4 p-4 md:min-h-0">
         <QrPanel joinUrl={joinUrl} roomCode={peerId} status={status} error={error} guests={guests} onToast={push} />
 
         <section className="flex flex-col rounded-2xl border border-zinc-800 bg-zinc-900/40 md:min-h-0 md:flex-1">

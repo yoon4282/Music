@@ -18,21 +18,23 @@ function QueueItem({ item, index, onRemove, removable }) {
       style={style}
       {...attributes}
       {...listeners}
-      className={`group flex items-center gap-3 rounded-xl border px-2 py-2 select-none touch-manipulation
+      className={`group flex items-center gap-2 rounded-xl border px-2 py-2 select-none touch-manipulation @[20rem]:gap-3
         ${isDragging
           ? 'z-10 cursor-grabbing border-violet-500/60 bg-zinc-800 shadow-xl shadow-violet-900/30'
           : 'cursor-grab border-zinc-800 bg-zinc-900/70 hover:border-zinc-700'}`}
     >
       <GripVertical className="h-4 w-4 shrink-0 text-zinc-600 group-hover:text-zinc-400" />
-      <span className="w-5 shrink-0 text-center text-xs tabular-nums text-zinc-500">{index + 1}</span>
+      <span className="hidden w-5 shrink-0 text-center text-xs tabular-nums text-zinc-500 @[20rem]:block">{index + 1}</span>
       <img
         src={item.thumbnail}
         alt=""
         draggable={false}
-        className="h-10 w-16 shrink-0 rounded-md bg-zinc-800 object-cover"
+        className="h-8 w-14 shrink-0 rounded-md bg-zinc-800 object-cover @[20rem]:h-10 @[20rem]:w-16"
       />
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium text-zinc-100">{item.title}</p>
+        <p className="line-clamp-2 text-sm font-medium leading-snug break-words text-zinc-100 [overflow-wrap:anywhere]" title={item.title}>
+          {item.title}
+        </p>
         <p className="truncate text-xs text-zinc-500">
           {item.mine && (
             <span className="mr-1 rounded bg-violet-500/20 px-1.5 py-px text-[10px] font-semibold text-violet-300">내 곡</span>
@@ -49,7 +51,7 @@ function QueueItem({ item, index, onRemove, removable }) {
         onTouchStart={(e) => e.stopPropagation()}
         onKeyDown={(e) => e.stopPropagation()}
         onClick={() => onRemove(item.id)}
-        className="shrink-0 rounded-lg p-2 text-zinc-500 transition hover:bg-red-500/10 hover:text-red-400 active:scale-95"
+        className="shrink-0 rounded-lg p-1.5 text-zinc-500 transition hover:bg-red-500/10 hover:text-red-400 active:scale-95 @[20rem]:p-2"
       >
         <Trash2 className="h-4 w-4" />
       </button>
@@ -88,7 +90,7 @@ export default function QueueList({ items, onReorder, onRemove, canRemove = () =
       }}
     >
       <SortableContext items={items.map((it) => it.id)} strategy={verticalListSortingStrategy}>
-        <ul className="flex flex-col gap-2">
+        <ul className="@container flex flex-col gap-2">
           {items.map((item, i) => (
             <QueueItem key={item.id} item={item} index={i} onRemove={onRemove} removable={canRemove(item)} />
           ))}
