@@ -176,7 +176,8 @@ export default function HostView() {
                 thumbnail: thumbnailUrl(videoId),
               }
             : await fetchVideoMeta(videoId);
-          const item = { id: randomId(12), videoId, ...meta, requestedBy: nickname, requesterId, addedAt: Date.now() };
+          const duration = Number.isInteger(action.duration) && action.duration > 0 && action.duration <= 86400 ? action.duration : undefined;
+          const item = { id: randomId(12), videoId, ...meta, duration, requestedBy: nickname, requesterId, addedAt: Date.now() };
           pendingEntry.itemId = item.id; // 대기열에 반영되면 pending에서 빠짐
           dispatch({ type: 'ADD', item });
           reply({ type: 'toast', message: `🎵 “${meta.title}” 예약 완료` });

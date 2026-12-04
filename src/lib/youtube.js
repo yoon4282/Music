@@ -81,8 +81,8 @@ export async function searchYouTube(query) {
   const key = import.meta.env?.VITE_YOUTUBE_API_KEY;
   if (!key) throw new Error('검색 API 키가 설정되지 않았습니다.');
   const params = new URLSearchParams({
-    // search는 maxResults와 관계없이 100유닛 → 넉넉히 받아서 걸러낸 뒤 8개만 보여줌
-    part: 'snippet', type: 'video', videoEmbeddable: 'true', maxResults: '15', q: query, key,
+    // search는 maxResults(최대 50)와 관계없이 100유닛 → 넉넉히 받아서 걸러낸 뒤 8개만 보여줌
+    part: 'snippet', type: 'video', videoEmbeddable: 'true', maxResults: '25', q: query, key,
   });
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 8000);
@@ -110,6 +110,8 @@ export async function searchYouTube(query) {
   };
   const results = (data.items || [])
     .filter((it) => it.id?.videoId)
+    // 라이브 방송·예정된 방송 제외 (search 응답에 이미 들어 있음 → 추가 비용 없음)
+    .filter((it) => !['live', 'upcoming'].includes(it.snippet?.liveBroadcastContent))
     .map((it) => ({
       videoId: it.id.videoId,
       title: decode(it.snippet.title),
@@ -117,9 +119,33 @@ export async function searchYouTube(query) {
       thumbnail: thumbnailUrl(it.id.videoId),
     }));
 
-  // 실제로 임베드 재생 가능한 영상만 남김 (videos.list = 1유닛, 실패하면 거르지 않고 그대로)
-  const playable = await fetchPlayableIds(results.map((r) => r.videoId), key);
-  return (playable ? results.filter((r) => playable.has(r.videoId)) : results).slice(0, 8);
+  // 재생 가능 여부 + 영상 길이 (같은 videos.list 1회 = 1유닛, 실패하면 거르지 않고 그대로)
+  const info = await fetchVideoInfo(results.map((r) => r.videoId), key);
+  if (!info) return results.slice(0, 8);
+  return results
+    .filter((r) => info.has(r.videoId))
+    .map((r) => ({ ...r, duration: info.get(r.videoId).duration }))
+    .slice(0, 8);
+}
+
+/** 검색 결과에서 제외할 길이: 1시간 초과, 또는 0초(라이브·예정 방송은 길이가 0이거나 비정상적으로 김) */
+export const MAX_DURATION = 60 * 60;
+
+/** ISO 8601 길이(PT4M14S, P1DT2H…) → 초. 해석 불가면 null */
+export function parseIsoDuration(iso) {
+  const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/.exec(iso || '');
+  if (!m) return null;
+  const [, d = 0, h = 0, mi = 0, se = 0] = m;
+  return Number(d) * 86400 + Number(h) * 3600 + Number(mi) * 60 + Math.floor(Number(se));
+}
+
+/** 초 → "4:14", "1:02:03" */
+export function formatDuration(sec) {
+  if (!(sec >= 0)) return '';
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = String(sec % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 }
 
 const VIEWER_REGION = 'KR';
@@ -137,12 +163,15 @@ export function isPlayableVideo(v, region = VIEWER_REGION) {
   return true;
 }
 
-/** 재생 가능한 videoId 집합. 조회에 실패하면 null (→ 거르지 않음) */
-async function fetchPlayableIds(ids, key) {
-  if (!ids.length) return new Set();
+/**
+ * 재생 가능하고 길이 조건(0초 초과 ~ 1시간 이하)을 만족하는 영상 → Map(videoId → { duration })
+ * 조회에 실패하면 null (→ 거르지 않음)
+ */
+async function fetchVideoInfo(ids, key) {
+  if (!ids.length) return new Map();
   const params = new URLSearchParams({
-    part: 'status,contentDetails',
-    fields: 'items(id,status(embeddable,privacyStatus,uploadStatus),contentDetails(regionRestriction))',
+    part: 'status,contentDetails', // part를 늘려도 videos.list는 1유닛
+    fields: 'items(id,status(embeddable,privacyStatus,uploadStatus),contentDetails(duration,regionRestriction))',
     id: ids.join(','),
     key,
   });
@@ -151,7 +180,14 @@ async function fetchPlayableIds(ids, key) {
     if (!res.ok) return null;
     const data = await res.json();
     // 응답에 없는 ID = 삭제되었거나 볼 수 없는 영상 → 제외
-    return new Set((data.items || []).filter((v) => isPlayableVideo(v)).map((v) => v.id));
+    const out = new Map();
+    for (const v of data.items || []) {
+      if (!isPlayableVideo(v)) continue;
+      const duration = parseIsoDuration(v.contentDetails?.duration);
+      if (duration === null || duration <= 0 || duration > MAX_DURATION) continue; // 라이브·1시간 초과
+      out.set(v.id, { duration });
+    }
+    return out;
   } catch {
     return null;
   }

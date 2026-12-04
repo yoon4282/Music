@@ -6,6 +6,7 @@ import {
 } from '@dnd-kit/sortable';
 import { restrictToVerticalAxis, restrictToParentElement } from '@dnd-kit/modifiers';
 import { CSS } from '@dnd-kit/utilities';
+import { formatDuration } from '../lib/youtube.js';
 import { GripVertical, ListMusic, Trash2 } from 'lucide-react';
 
 function QueueItem({ item, index, onRemove, removable, disabled }) {
@@ -40,6 +41,7 @@ function QueueItem({ item, index, onRemove, removable, disabled }) {
             <span className="mr-1 rounded bg-violet-500/20 px-1.5 py-px text-[10px] font-semibold text-violet-300">내 곡</span>
           )}
           {item.requestedBy}
+          {item.duration > 0 ? ` · ${formatDuration(item.duration)}` : ''}
           {item.author ? ` · ${item.author}` : ''}
         </p>
       </div>

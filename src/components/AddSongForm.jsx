@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ExternalLink, Loader2, Plus, Search, X } from 'lucide-react';
-import { SEARCH_ENABLED, parseYouTubeId, searchYouTube, youtubeSearchPageUrl } from '../lib/youtube.js';
+import { SEARCH_ENABLED, formatDuration, parseYouTubeId, searchYouTube, youtubeSearchPageUrl } from '../lib/youtube.js';
 
 /** 유튜브 링크 붙여넣기 또는 (API 키가 있으면) 검색으로 곡 추가 */
 export default function AddSongForm({ onAdd, onSearched, compact = false, disabled = false }) {
@@ -104,7 +104,7 @@ export default function AddSongForm({ onAdd, onSearched, compact = false, disabl
       {results.length > 0 && (
         <div className="rounded-xl border border-zinc-800 bg-zinc-900/80 p-1">
           <div className="flex items-center justify-between px-2 py-1">
-            <span className="text-xs text-zinc-500">검색 결과 — 탭해서 추가</span>
+            <span className="text-xs text-zinc-500">검색 결과 — 탭해서 추가 (1시간 이하, 라이브 제외)</span>
             <button type="button" onClick={() => setResults([])} className="p-1 text-zinc-500 hover:text-zinc-300">
               <X className="h-4 w-4" />
             </button>
@@ -118,7 +118,14 @@ export default function AddSongForm({ onAdd, onSearched, compact = false, disabl
                   disabled={disabled}
                   className="flex w-full items-center gap-3 rounded-lg p-2 text-left hover:bg-zinc-800 active:bg-zinc-800 disabled:pointer-events-none disabled:opacity-40"
                 >
-                  <img src={r.thumbnail} alt="" className="h-10 w-16 shrink-0 rounded-md object-cover" />
+                  <span className="relative h-10 w-16 shrink-0">
+                    <img src={r.thumbnail} alt="" className="h-10 w-16 rounded-md object-cover" />
+                    {r.duration > 0 && (
+                      <span className="absolute bottom-0.5 right-0.5 rounded bg-black/80 px-1 text-[10px] font-medium leading-tight tabular-nums text-white">
+                        {formatDuration(r.duration)}
+                      </span>
+                    )}
+                  </span>
                   <div className="min-w-0">
                     <p className="truncate text-sm text-zinc-100">{r.title}</p>
                     <p className="truncate text-xs text-zinc-500">{r.author}</p>
