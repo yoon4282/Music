@@ -98,6 +98,16 @@ export default function GuestView({ hostId }) {
           />
         </label>
         <AddSongForm onAdd={(r) => send({ type: 'add', ...r })} onSearched={(r) => send({ type: 'search', ...r })} />
+        {room?.limits && (
+          <p
+            className={`px-1 text-xs ${
+              room.limits.myQueued >= room.limits.maxQueued ? 'text-amber-300' : 'text-zinc-500'
+            }`}
+          >
+            대기 중인 내 신청 {room.limits.myQueued}/{room.limits.maxQueued}곡
+            {room.limits.myQueued >= room.limits.maxQueued && ' · 내 곡이 재생되면 다시 신청할 수 있어요'}
+          </p>
+        )}
       </section>
 
       <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4">

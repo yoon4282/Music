@@ -12,6 +12,7 @@ import { useToasts } from '../hooks/useToasts.js';
 import { findItem, loadState, queueReducer, saveState } from '../lib/queue.js';
 import { HOST_REQUESTER } from '../lib/identity.js';
 import { canRemove, canSkipDirectly, effectiveVoters, neededVotes, toggleVote } from '../lib/permissions.js';
+import { QUEUE_RULES, checkAdd, countQueuedBy } from '../lib/rules.js';
 import { SEARCH_ENABLED, fetchVideoMeta, thumbnailUrl } from '../lib/youtube.js';
 import { randomId } from '../lib/id.js';
 import { SEARCH_COST, currentUsage, loadUsage, saveUsage } from '../lib/quota.js';
@@ -55,6 +56,14 @@ export default function HostView() {
 
   useEffect(() => saveState(state), [state]);
 
+  // 제목을 불러오는 중인 추가 요청 (동시에 같은 곡·제한 초과 요청이 들어와도 걸러내기 위함)
+  // 항목은 실제로 대기열에 반영된 뒤(아래 effect) 지움
+  const pendingAddsRef = useRef([]); // [{ key, itemId, videoId, requesterId }]
+  useEffect(() => {
+    const present = new Set([state.current?.id, ...state.queue.map((it) => it.id)]);
+    pendingAddsRef.current = pendingAddsRef.current.filter((p) => !p.itemId || !present.has(p.itemId));
+  }, [state]);
+
   // 재생 오류 처리 상태: 이미 처리 중인 곡 id와 예약된 타이머 (같은 곡 중복 처리·무한 루프 방지)
   const playErrorRef = useRef({ itemId: null, timer: null });
   useEffect(() => () => clearTimeout(playErrorRef.current.timer), []);
@@ -94,6 +103,21 @@ export default function HostView() {
         case 'add': {
           const videoId = String(action.videoId || '');
           if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return;
+          const requesterId = actor.isHost ? HOST_REQUESTER : actor.guestId;
+          // 중복·1인당 제한은 호스트가 판단 (게스트 화면은 결과만 받음)
+          const verdict = checkAdd({
+            state: stateRef.current,
+            pending: pendingAddsRef.current,
+            videoId,
+            actor,
+            rules: QUEUE_RULES,
+          });
+          if (!verdict.ok) {
+            reply({ type: 'toast', message: verdict.message, kind: 'error' });
+            return;
+          }
+          const pendingEntry = { key: randomId(8), itemId: null, videoId, requesterId };
+          pendingAddsRef.current = [...pendingAddsRef.current, pendingEntry];
           const meta = action.title
             ? {
                 title: String(action.title).slice(0, 200),
@@ -101,17 +125,9 @@ export default function HostView() {
                 thumbnail: thumbnailUrl(videoId),
               }
             : await fetchVideoMeta(videoId);
-          dispatch({
-            type: 'ADD',
-            item: {
-              id: randomId(12),
-              videoId,
-              ...meta,
-              requestedBy: nickname,
-              requesterId: actor.isHost ? HOST_REQUESTER : actor.guestId,
-              addedAt: Date.now(),
-            },
-          });
+          const item = { id: randomId(12), videoId, ...meta, requestedBy: nickname, requesterId, addedAt: Date.now() };
+          pendingEntry.itemId = item.id; // 대기열에 반영되면 pending에서 빠짐
+          dispatch({ type: 'ADD', item });
           reply({ type: 'toast', message: `🎵 “${meta.title}” 예약 완료` });
           if (!actor.isHost) push(`${nickname} 님이 “${meta.title}” 추가`);
           break;
@@ -225,6 +241,10 @@ export default function HostView() {
         queue: roomState.queue.map(view),
         isPlaying: roomState.isPlaying,
         searchUsage: roomState.searchUsage,
+        limits: {
+          maxQueued: QUEUE_RULES.maxQueuedPerGuest,
+          myQueued: countQueuedBy(roomState.queue, guestId),
+        },
         skip: {
           votes: valid.length,
           needed: neededVotes(connectedRef.current.size),
