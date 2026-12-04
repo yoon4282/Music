@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { ListMusic, LogIn, Music, RefreshCw } from 'lucide-react';
+import { ListMusic, LogIn, Music, RefreshCw, Sun } from 'lucide-react';
 import YouTubePlayer from '../components/YouTubePlayer.jsx';
 import PlayerControls from '../components/PlayerControls.jsx';
 import QrPanel from '../components/QrPanel.jsx';
@@ -9,6 +9,7 @@ import StartOverlay from '../components/StartOverlay.jsx';
 import Toasts from '../components/Toasts.jsx';
 import { useHostRoom } from '../hooks/useHostRoom.js';
 import { useToasts } from '../hooks/useToasts.js';
+import { useWakeLock } from '../hooks/useWakeLock.js';
 import { findItem, loadState, queueReducer, saveState } from '../lib/queue.js';
 import { HOST_REQUESTER } from '../lib/identity.js';
 import { canRemove, canSkipDirectly, effectiveVoters, neededVotes, toggleVote } from '../lib/permissions.js';
@@ -21,6 +22,15 @@ import QuotaRing from '../components/QuotaRing.jsx';
 const YT_LOGIN_URL =
   'https://accounts.google.com/ServiceLogin?service=youtube&continue=' +
   encodeURIComponent('https://www.youtube.com/');
+
+const KEEP_AWAKE_KEY = 'jukebox:keep-awake';
+const readKeepAwake = () => {
+  try {
+    return localStorage.getItem(KEEP_AWAKE_KEY) !== 'off'; // 기본값: 켜짐
+  } catch {
+    return true;
+  }
+};
 
 const PLAYER_ERRORS = {
   2: '잘못된 영상 ID',
@@ -55,6 +65,29 @@ export default function HostView() {
   votesRef.current = votes;
 
   useEffect(() => saveState(state), [state]);
+
+  // ① 재생 중이거나 대기열이 있으면 탭 닫기·새로고침 전에 경고
+  //    (취소하면 pagehide가 안 일어나므로 게스트 연결도 그대로 유지됨)
+  const hasSession = Boolean(state.current) || state.queue.length > 0;
+  useEffect(() => {
+    if (!hasSession) return undefined;
+    const warn = (e) => {
+      e.preventDefault();
+      e.returnValue = ''; // 구형 브라우저용. 문구는 브라우저 기본 문구로 표시됨
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasSession]);
+
+  // ② 재생 중에는 화면 꺼짐 방지 (토글로 끄기 가능, 설정은 기기에 저장)
+  const [keepAwake, setKeepAwake] = useState(readKeepAwake);
+  const wake = useWakeLock(started && keepAwake && state.isPlaying);
+  const toggleKeepAwake = () => {
+    setKeepAwake((v) => {
+      try { localStorage.setItem(KEEP_AWAKE_KEY, v ? 'off' : 'on'); } catch { /* ignore */ }
+      return !v;
+    });
+  };
 
   // 제목을 불러오는 중인 추가 요청 (동시에 같은 곡·제한 초과 요청이 들어와도 걸러내기 위함)
   // 항목은 실제로 대기열에 반영된 뒤(아래 effect) 지움
@@ -373,6 +406,31 @@ export default function HostView() {
                 ? '새 창에서 로그인을 마친 뒤 이 버튼을 눌러주세요'
                 : '유튜브 프리미엄 계정으로 로그인하면 광고 없이 재생돼요'}
             </span>
+            {wake.supported && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={keepAwake}
+                onClick={toggleKeepAwake}
+                title="재생하는 동안 화면이 꺼지지 않게 해요"
+                className="ml-auto flex items-center gap-2 whitespace-nowrap rounded-lg px-2 py-1.5 text-zinc-300 transition hover:bg-zinc-800"
+              >
+                <Sun className={`h-3.5 w-3.5 ${wake.active ? 'text-amber-300' : 'text-zinc-500'}`} />
+                화면 켜짐 유지
+                <span
+                  className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition ${
+                    keepAwake ? 'bg-violet-600' : 'bg-zinc-700'
+                  }`}
+                >
+                  <span
+                    className={`absolute h-3 w-3 rounded-full bg-white transition-all ${keepAwake ? 'left-3.5' : 'left-0.5'}`}
+                  />
+                </span>
+                <span data-wake-active={wake.active} className="text-[11px] text-zinc-500">
+                  {!keepAwake ? '꺼짐' : wake.active ? '켜짐' : '재생하면 켜져요'}
+                </span>
+              </button>
+            )}
           </div>
         </div>
       </main>
