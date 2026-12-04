@@ -8,6 +8,7 @@ import PlayerControls from '../components/PlayerControls.jsx';
 import Toasts from '../components/Toasts.jsx';
 import { useGuestRoom } from '../hooks/useGuestRoom.js';
 import { useToasts } from '../hooks/useToasts.js';
+import { myTurn } from '../lib/queue.js';
 
 const NICK_KEY = 'jukebox:nickname';
 const defaultNick = () => `게스트${Math.floor(100 + Math.random() * 900)}`;
@@ -38,6 +39,23 @@ const FAIL_TEXT = {
     body: '호스트 화면이 켜져 있는지, 휴대폰 인터넷 연결이 괜찮은지 확인해 주세요.',
   },
 };
+
+/** "내 곡까지 N곡 남음" 배지 */
+function MyTurnBadge({ room }) {
+  const turn = myTurn(room);
+  if (turn.kind === 'none') return null;
+  const [text, tone] =
+    turn.kind === 'playing'
+      ? ['🎶 지금 내 곡이 재생 중이에요', 'bg-violet-500/20 text-violet-100 ring-violet-400/40']
+      : turn.ahead === 0
+        ? ['⏭️ 다음 곡이 내 곡이에요!', 'bg-emerald-500/15 text-emerald-100 ring-emerald-400/40']
+        : [`⏳ 내 곡까지 ${turn.ahead}곡 남음`, 'bg-zinc-800 text-zinc-100 ring-zinc-700'];
+  return (
+    <p data-my-turn className={`rounded-xl px-3 py-2 text-center text-sm font-semibold ring-1 ${tone}`}>
+      {text}
+    </p>
+  );
+}
 
 /** 연결 중·재연결 중·실패 안내 (연결되면 아무것도 안 보임) */
 function ConnectionNotice({ connState, failReason, hostId, onRetry }) {
@@ -185,6 +203,9 @@ export default function GuestView({ hostId }) {
         <p className="mb-3 text-xs font-medium uppercase tracking-wider text-violet-400">
           {room?.isPlaying ? '▶ 지금 재생 중' : '현재 곡'}
         </p>
+        <div className="mb-3 empty:hidden">
+          <MyTurnBadge room={room} />
+        </div>
         <PlayerControls
           current={room?.current}
           isPlaying={room?.isPlaying}

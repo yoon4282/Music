@@ -63,3 +63,15 @@ export function findItem(state, id) {
   if (state.current?.id === id) return state.current;
   return state.queue.find((it) => it.id === id) || null;
 }
+
+/**
+ * 게스트 화면용 "내 곡까지" 계산 (항목의 mine 표시만 사용)
+ * @returns { kind: 'playing' } | { kind: 'waiting', ahead } | { kind: 'none' }
+ *   ahead = 내 첫 곡 앞에 대기 중인 곡 수 (지금 재생 중인 곡은 제외)
+ */
+export function myTurn(room) {
+  if (!room) return { kind: 'none' };
+  if (room.current?.mine) return { kind: 'playing' };
+  const idx = (room.queue || []).findIndex((it) => it.mine);
+  return idx < 0 ? { kind: 'none' } : { kind: 'waiting', ahead: idx };
+}
