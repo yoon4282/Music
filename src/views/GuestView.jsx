@@ -245,7 +245,7 @@ export default function GuestView({ hostId }) {
             {room?.queue.length ?? 0}
           </span>
           <span className="ml-auto text-xs font-normal text-zinc-500">
-            {offline && room ? '연결이 끊기기 전 상태' : '길게 눌러 순서 변경'}
+            {offline && room ? '연결이 끊기기 전 상태' : '≡ 를 끌어 순서 변경'}
           </span>
           {room?.searchUsage && <QuotaRing usage={room.searchUsage} />}
         </h2>

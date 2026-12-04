@@ -1,5 +1,5 @@
 import {
-  DndContext, KeyboardSensor, PointerSensor, TouchSensor, closestCenter, useSensor, useSensors,
+  DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors,
 } from '@dnd-kit/core';
 import {
   SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy,
@@ -7,24 +7,25 @@ import {
 import { restrictToVerticalAxis, restrictToParentElement } from '@dnd-kit/modifiers';
 import { CSS } from '@dnd-kit/utilities';
 import { formatDuration } from '../lib/youtube.js';
-import { GripVertical, ListMusic, Trash2 } from 'lucide-react';
+import { ListMusic, Menu, Trash2 } from 'lucide-react';
 
 function QueueItem({ item, index, onRemove, removable, disabled }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: item.id, disabled });
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
+    id: item.id,
+    disabled,
+  });
   const style = { transform: CSS.Transform.toString(transform), transition };
 
+  // 드래그는 오른쪽 ≡ 핸들에서만 시작 → 항목 본문은 평소처럼 스크롤됨
   return (
     <li
       ref={setNodeRef}
       style={style}
-      {...attributes}
-      {...listeners}
-      className={`group flex items-center gap-2 rounded-xl border px-2 py-2 select-none touch-manipulation @[20rem]:gap-3
+      className={`group flex items-center gap-2 rounded-xl border py-2 pl-2 pr-1 @[20rem]:gap-3
         ${isDragging
-          ? 'z-10 cursor-grabbing border-violet-500/60 bg-zinc-800 shadow-xl shadow-violet-900/30'
-          : 'cursor-grab border-zinc-800 bg-zinc-900/70 hover:border-zinc-700'}`}
+          ? 'z-10 border-violet-500/60 bg-zinc-800 shadow-xl shadow-violet-900/30'
+          : 'border-zinc-800 bg-zinc-900/70 hover:border-zinc-700'}`}
     >
-      <GripVertical className="h-4 w-4 shrink-0 text-zinc-600 group-hover:text-zinc-400" />
       <span className="hidden w-5 shrink-0 text-center text-xs tabular-nums text-zinc-500 @[20rem]:block">{index + 1}</span>
       <img
         src={item.thumbnail}
@@ -49,26 +50,39 @@ function QueueItem({ item, index, onRemove, removable, disabled }) {
       <button
         type="button"
         aria-label="대기열에서 삭제"
-        onPointerDown={(e) => e.stopPropagation()}
-        onTouchStart={(e) => e.stopPropagation()}
-        onKeyDown={(e) => e.stopPropagation()}
         onClick={() => onRemove(item.id)}
         className="shrink-0 rounded-lg p-1.5 text-zinc-500 transition hover:bg-red-500/10 hover:text-red-400 active:scale-95 @[20rem]:p-2"
       >
         <Trash2 className="h-4 w-4" />
       </button>
       )}
+      {!disabled && (
+        <button
+          type="button"
+          ref={setActivatorNodeRef}
+          {...attributes}
+          {...listeners}
+          aria-label="순서 변경"
+          aria-roledescription="드래그 핸들"
+          // touch-none: 핸들 위에서는 브라우저 스크롤 대신 바로 드래그 (길게 누를 필요 없음)
+          className={`flex h-10 w-9 shrink-0 touch-none select-none items-center justify-center rounded-lg text-zinc-500 transition hover:bg-zinc-800 hover:text-zinc-200
+            ${isDragging ? 'cursor-grabbing text-violet-300' : 'cursor-grab'}`}
+        >
+          <Menu className="h-5 w-5" />
+        </button>
+      )}
     </li>
   );
 }
 
-/** 드래그 앤 드롭(마우스/터치/키보드)으로 순서 변경 가능한 대기열 */
-/** canRemove(item): 삭제 버튼 표시 여부 (없으면 모두 표시 = 호스트) */
+/**
+ * 오른쪽 ≡ 핸들로 순서를 바꾸는 대기열 (마우스·터치·키보드)
+ * canRemove(item): 삭제 버튼 표시 여부 (없으면 모두 표시 = 호스트)
+ */
 export default function QueueList({ items, onReorder, onRemove, canRemove = () => true, disabled = false }) {
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    // 모바일: 살짝 길게 눌러야 드래그 시작 → 일반 스크롤과 충돌 방지
-    useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 8 } }),
+    // 핸들에만 리스너가 있으므로 터치도 PointerSensor로 바로 드래그 (조금 움직여야 시작 → 탭은 무시)
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
