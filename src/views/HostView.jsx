@@ -11,6 +11,7 @@ import { useHostRoom } from '../hooks/useHostRoom.js';
 import { useToasts } from '../hooks/useToasts.js';
 import { useWakeLock } from '../hooks/useWakeLock.js';
 import { SAVE_INTERVAL, loadPosition, savePosition } from '../lib/position.js';
+import { eulReul, shortTitle } from '../lib/josa.js';
 import { findItem, loadState, queueReducer, saveState } from '../lib/queue.js';
 import { HOST_REQUESTER } from '../lib/identity.js';
 import { canRemove, canSkipDirectly, effectiveVoters, neededVotes, toggleVote } from '../lib/permissions.js';
@@ -181,7 +182,8 @@ export default function HostView() {
           pendingEntry.itemId = item.id; // 대기열에 반영되면 pending에서 빠짐
           dispatch({ type: 'ADD', item });
           reply({ type: 'toast', message: `🎵 “${meta.title}” 예약 완료` });
-          if (!actor.isHost) push(`${nickname} 님이 “${meta.title}” 추가`);
+          // 게스트가 신청하면 호스트 화면에 알림 (조사는 제목 끝 글자에 맞춤)
+          if (!actor.isHost) push(`${nickname}님이 “${shortTitle(meta.title)}”${eulReul(meta.title)} 신청했어요`);
           break;
         }
         case 'remove': {
