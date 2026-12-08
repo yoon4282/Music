@@ -24,7 +24,10 @@ function loadYouTubeApi() {
  * - item({ id, videoId })이 바뀌면 loadVideoById로 즉시 재생
  * - 곡이 끝나면(onStateChange === 0 / YT.PlayerState.ENDED) onEnded 호출
  */
-const YouTubePlayer = forwardRef(function YouTubePlayer({ item, startAt = 0, onEnded, onPlayingChange, onError }, ref) {
+const YouTubePlayer = forwardRef(function YouTubePlayer(
+  { item, startAt = 0, initialVolume = null, onEnded, onPlayingChange, onError },
+  ref,
+) {
   const startAtRef = useRef(startAt); // 플레이어를 다시 만들 때 이어서 재생할 위치(초)
   const containerRef = useRef(null);
   const playerRef = useRef(null);
@@ -35,7 +38,7 @@ const YouTubePlayer = forwardRef(function YouTubePlayer({ item, startAt = 0, onE
 
   // ── 볼륨 페이드 ──
   // volumeRef: 사용자가 맞춘 볼륨(유튜브 플레이어 볼륨 조절 반영). 페이드 중에는 갱신하지 않음
-  const volumeRef = useRef(null);
+  const volumeRef = useRef(initialVolume);
   const fadeTimerRef = useRef(null);
   const fadeDoneRef = useRef(null);
   const pendingFadeInRef = useRef(null); // 재생이 실제로 시작되면(상태 1) 이 볼륨까지 페이드 인
@@ -75,6 +78,30 @@ const YouTubePlayer = forwardRef(function YouTubePlayer({ item, startAt = 0, onE
 
   useImperativeHandle(ref, () => ({
     getCurrentTime: () => playerRef.current?.getCurrentTime?.() ?? 0,
+    /** 볼륨 조절 창에서 정한 볼륨 (0~100). 페이드 중이면 페이드를 멈추고 바로 적용 */
+    setUserVolume: (v) => {
+      const p = playerRef.current;
+      const vol = Math.max(0, Math.min(100, Math.round(v)));
+      volumeRef.current = vol;
+      if (pendingFadeInRef.current !== null) {
+        pendingFadeInRef.current = vol; // 곡이 시작되면 이 볼륨까지 페이드 인
+        return;
+      }
+      if (fadeTimerRef.current !== null) stopFade();
+      p?.setVolume?.(vol);
+      if (vol > 0 && p?.isMuted?.()) p.unMute?.();
+    },
+    setMuted: (muted) => {
+      const p = playerRef.current;
+      if (muted) p?.mute?.();
+      else p?.unMute?.();
+    },
+    /** 화면의 볼륨 표시를 맞추기 위한 현재 값 (페이드 중에는 사용자 볼륨) */
+    getVolumeState: () => {
+      const p = playerRef.current;
+      if (!p?.getVolume) return null;
+      return { volume: isFading() ? volumeRef.current ?? 100 : userVolume(), muted: Boolean(p.isMuted?.()) };
+    },
     /** 재생 중이면 볼륨을 0까지 줄임 (스킵 전에 사용). 재생 중이 아니면 바로 끝남 */
     fadeOut: async (ms = 300) => {
       const p = playerRef.current;
@@ -113,7 +140,12 @@ const YouTubePlayer = forwardRef(function YouTubePlayer({ item, startAt = 0, onE
         height: '100%',
         playerVars: { autoplay: 1, playsinline: 1, rel: 0, modestbranding: 1, origin: window.location.origin },
         events: {
-          onReady: () => !cancelled && setReady(true),
+          onReady: () => {
+            if (cancelled) return;
+            // 저장해 둔 볼륨으로 시작
+            if (volumeRef.current !== null) playerRef.current?.setVolume?.(volumeRef.current);
+            setReady(true);
+          },
           onStateChange: (e) => {
             if (e.data === 0) {
               // ENDED → 다음 곡

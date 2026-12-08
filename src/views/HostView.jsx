@@ -20,10 +20,21 @@ import { SEARCH_ENABLED, fetchVideoMeta, thumbnailUrl } from '../lib/youtube.js'
 import { randomId } from '../lib/id.js';
 import { SEARCH_COST, currentUsage, loadUsage, saveUsage } from '../lib/quota.js';
 import QuotaRing from '../components/QuotaRing.jsx';
+import VolumeControl from '../components/VolumeControl.jsx';
 
 const YT_LOGIN_URL =
   'https://accounts.google.com/ServiceLogin?service=youtube&continue=' +
   encodeURIComponent('https://www.youtube.com/');
+
+const VOLUME_KEY = 'jukebox:volume';
+const readVolume = () => {
+  try {
+    const v = Number(localStorage.getItem(VOLUME_KEY));
+    return localStorage.getItem(VOLUME_KEY) !== null && v >= 0 && v <= 100 ? v : 100;
+  } catch {
+    return 100;
+  }
+};
 
 const KEEP_AWAKE_KEY = 'jukebox:keep-awake';
 const readKeepAwake = () => {
@@ -97,6 +108,32 @@ export default function HostView() {
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [hasSession]);
+
+  // 볼륨 (기기에 저장). 유튜브 플레이어 자체 조절과도 1초마다 맞춤
+  const [volume, setVolume] = useState(readVolume);
+  const [muted, setMuted] = useState(false);
+  const changeVolume = (v) => {
+    setVolume(v);
+    if (v > 0) setMuted(false);
+    playerRef.current?.setUserVolume?.(v);
+    try { localStorage.setItem(VOLUME_KEY, String(v)); } catch { /* ignore */ }
+  };
+  const toggleMute = () => {
+    const next = !(muted || volume === 0);
+    if (!next && volume === 0) return changeVolume(50); // 0에서 음소거 해제 → 들리는 볼륨으로
+    setMuted(next);
+    playerRef.current?.setMuted?.(next);
+  };
+  useEffect(() => {
+    if (!started) return undefined;
+    const t = setInterval(() => {
+      const st = playerRef.current?.getVolumeState?.();
+      if (!st) return;
+      setVolume((v) => (v === st.volume ? v : st.volume));
+      setMuted((m) => (m === st.muted ? m : st.muted));
+    }, 1000);
+    return () => clearInterval(t);
+  }, [started, playerKey]);
 
   // ② 재생 중에는 화면 꺼짐 방지 (토글로 끄기 가능, 설정은 기기에 저장)
   const [keepAwake, setKeepAwake] = useState(readKeepAwake);
@@ -388,6 +425,7 @@ export default function HostView() {
             <YouTubePlayer
               key={playerKey}
               startAt={resumeAt}
+              initialVolume={volume}
               ref={playerRef}
               item={state.current}
               onEnded={() => dispatch({ type: 'NEXT' })}
@@ -411,6 +449,15 @@ export default function HostView() {
             onToggle={() => playerRef.current?.toggle()}
             onSkip={() => local({ type: 'skip' })}
           />
+          <div className="mt-3">
+            <VolumeControl
+              volume={volume}
+              muted={muted}
+              onChange={changeVolume}
+              onToggleMute={toggleMute}
+              disabled={!started}
+            />
+          </div>
           {hostVoteInfo && <p className="mt-2 text-xs font-medium text-amber-300">{hostVoteInfo}</p>}
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
             {!loginOpened ? (
